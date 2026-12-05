@@ -49,7 +49,7 @@ export const DEFAULT_SETTINGS: SearchSettings = {
   allowRemote: true,
   remoteCountry: "United States",
   maxPostingAgeDays: 21,
-  blockedCompanies: ["84.51", "Kroger"],
+  blockedCompanies: [],
   scoreThreshold: 55,
   autoApproveThreshold: null,
   cadenceHours: 3,

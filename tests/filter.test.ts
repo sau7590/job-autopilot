@@ -36,7 +36,7 @@ describe("dedupe and filter agent", () => {
       job({ title: "AI Engineer" }),
       job({ title: "Director of AI", company: "Kroger" }),
       job({ title: "Staff AI Engineer", salaryMax: 90000 }),
-    ], { ...DEFAULT_SETTINGS, salaryFloor: 150000 }, now);
+    ], { ...DEFAULT_SETTINGS, salaryFloor: 150000, blockedCompanies: ["Kroger"] }, now);
     expect(dropped.map((d) => d.reason)).toEqual([
       "excluded title keyword", "title not relevant", "location", "too old", "not senior", "blocked company", "below salary floor",
     ]);
