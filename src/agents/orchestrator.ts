@@ -1,0 +1,150 @@
+import type { Job, ScoreResult, SearchSettings, SourceName, WatchCompany } from "@/lib/types";
+import type { Fetcher } from "@/lib/http";
+import { fetchGreenhouse } from "./sources/greenhouse";
+import { fetchLever } from "./sources/lever";
+import { fetchAshby } from "./sources/ashby";
+import { APIFY_ACTORS, careerPagesInput, mapCareerPageJob, linkedinJobsInput, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor } from "./sources/apify";
+import { applyRules, dedupe } from "./filter";
+import { contactsAt, type Connection } from "./referrals";
+import { adjustedScore, gradeFor } from "./scorer";
+
+/** One line on the portal's Search transparency page. */
+export interface SourceRunLog {
+  source: SourceName;
+  target: string; // company slug or query description
+  ok: boolean;
+  count: number;
+  error?: string;
+  ms: number;
+}
+
+export interface ScanResult {
+  startedAt: string;
+  logs: SourceRunLog[];
+  fetched: number;
+  afterDedupe: number;
+  newJobs: number;
+  passedRules: number;
+  dropped: Record<string, number>;
+  scored: (ScoreResult & { job: Job; referrals: Connection[] })[];
+  autoApproved: string[];
+}
+
+export interface ScanDeps {
+  settings: SearchSettings;
+  watchlist: WatchCompany[];
+  connections: Connection[];
+  /** Ids already stored, so each job is scored once. */
+  seenIds: Set<string>;
+  scorer: { score(job: Job): Promise<ScoreResult | null> };
+  apifyToken?: string;
+  fetcher?: Fetcher;
+  now?: Date;
+  /** Cap on LLM calls per scan (budget guard). */
+  maxScoresPerScan?: number;
+  concurrency?: number;
+}
+
+async function timed<T>(fn: () => Promise<T>): Promise<[T | null, number, string | undefined]> {
+  const t0 = Date.now();
+  try {
+    return [await fn(), Date.now() - t0, undefined];
+  } catch (e) {
+    return [null, Date.now() - t0, e instanceof Error ? e.message : String(e)];
+  }
+}
+
+async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (i < items.length) {
+        const idx = i++;
+        out[idx] = await fn(items[idx]);
+      }
+    }),
+  );
+  return out;
+}
+
+export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: SourceRunLog[] }> {
+  const { settings: s, fetcher } = deps;
+  const logs: SourceRunLog[] = [];
+  const jobs: Job[] = [];
+  const atsFns = { greenhouse: fetchGreenhouse, lever: fetchLever, ashby: fetchAshby } as const;
+
+  const atsCompanies = deps.watchlist.filter((c) => c.ats !== "other" && s.sources[c.ats]);
+  await pool(atsCompanies, deps.concurrency ?? 8, async (c) => {
+    const fn = atsFns[c.ats as keyof typeof atsFns];
+    const [res, ms, error] = await timed(() => fn(c, fetcher));
+    logs.push({ source: c.ats as SourceName, target: c.slug, ok: !error, count: res?.length ?? 0, error, ms });
+    if (res) jobs.push(...res);
+  });
+
+  if (deps.apifyToken) {
+    const token = deps.apifyToken;
+    const domains = deps.watchlist.filter((c) => c.ats === "other").map((c) => c.slug);
+    if (s.sources.career_pages && domains.length) {
+      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.careerPages, careerPagesInput(domains, s), token, fetcher, 600));
+      const mapped = (items ?? []).map(mapCareerPageJob).filter((j): j is Job => !!j);
+      logs.push({ source: "career_pages", target: `${domains.length} company career sites (new jobs only)`, ok: !error, count: mapped.length, error, ms });
+      jobs.push(...mapped);
+    }
+    if (s.sources.linkedin_jobs) {
+      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinJobs, linkedinJobsInput(s), token, fetcher));
+      const mapped = (items ?? []).map(mapLinkedinJob).filter((j): j is Job => !!j);
+      logs.push({ source: "linkedin_jobs", target: "title x location searches, last 24h", ok: !error, count: mapped.length, error, ms });
+      jobs.push(...mapped);
+    }
+    if (s.sources.linkedin_posts) {
+      const authors = deps.connections.map((c) => c.url).filter(Boolean).slice(0, 200);
+      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, authors), token, fetcher));
+      const mapped = (items ?? []).map(mapLinkedinPost).filter((j): j is Job => !!j);
+      logs.push({ source: "linkedin_posts", target: "public hiring posts, last 24h", ok: !error, count: mapped.length, error, ms });
+      jobs.push(...mapped);
+    }
+  }
+  return { jobs, logs };
+}
+
+export async function runScan(deps: ScanDeps): Promise<ScanResult> {
+  const now = deps.now ?? new Date();
+  const { jobs, logs } = await collect(deps);
+  const unique = dedupe(jobs);
+  const fresh = unique.filter((j) => !deps.seenIds.has(j.id));
+  const { kept, dropped } = applyRules(fresh, deps.settings, now);
+  const droppedCounts: Record<string, number> = {};
+  for (const d of dropped) droppedCounts[d.reason] = (droppedCounts[d.reason] ?? 0) + 1;
+
+  // Score freshest first, and only up to the per-scan budget.
+  const queue = [...kept].sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? "")).slice(0, deps.maxScoresPerScan ?? 150);
+  const scoredRaw = await pool(queue, deps.concurrency ?? 8, async (job) => {
+    const [r] = await timed(() => deps.scorer.score(job));
+    return r ? { r, job } : null;
+  });
+
+  const scored: ScanResult["scored"] = [];
+  for (const item of scoredRaw) {
+    if (!item) continue;
+    const referrals = contactsAt(item.job.company, deps.connections);
+    const score = adjustedScore(item.r.score, { hasReferral: referrals.length > 0, postedAt: item.job.postedAt, now });
+    scored.push({ ...item.r, score, grade: gradeFor(score), job: item.job, referrals });
+  }
+  scored.sort((a, b) => b.score - a.score);
+
+  const t = deps.settings.autoApproveThreshold;
+  const autoApproved = t == null ? [] : scored.filter((x) => x.score >= t && !x.workAuthFlag).map((x) => x.jobId);
+
+  return {
+    startedAt: now.toISOString(),
+    logs,
+    fetched: jobs.length,
+    afterDedupe: unique.length,
+    newJobs: fresh.length,
+    passedRules: kept.length,
+    dropped: droppedCounts,
+    scored,
+    autoApproved,
+  };
+}

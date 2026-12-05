@@ -1,0 +1,6 @@
+{"jobs":[
+ {"id":"x1","title":"Applied AI Engineer","location":"New York","isRemote":false,"jobUrl":"https://jobs.ashbyhq.com/gamma/x1","publishedAt":"2026-12-02T00:00:00Z","descriptionPlain":"Onsite NYC","isListed":true,
+  "compensation":{"summaryComponents":[{"compensationType":"Salary","interval":"1 YEAR","minValue":180000,"maxValue":220000}]}},
+ {"id":"x2","title":"Director of AI","location":"Remote (US)","isRemote":true,"jobUrl":"https://jobs.ashbyhq.com/gamma/x2","publishedAt":"2026-11-01T00:00:00Z","descriptionPlain":"Old post","isListed":true},
+ {"id":"x3","title":"Hidden role","location":"Remote","isRemote":true,"jobUrl":"https://jobs.ashbyhq.com/gamma/x3","isListed":false}
+]}

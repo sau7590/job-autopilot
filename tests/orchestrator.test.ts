@@ -1,0 +1,43 @@
+import { describe, it, expect } from "vitest";
+import { runScan } from "@/agents/orchestrator";
+import { parseConnectionsCsv } from "@/agents/referrals";
+import { DEFAULT_SETTINGS } from "@/config/defaults";
+import { fakeFetch, fixture } from "./helpers";
+
+describe("orchestrator end to end (sample data, no network, no LLM)", () => {
+  const deps = () => ({
+    settings: { ...DEFAULT_SETTINGS, autoApproveThreshold: 85 },
+    watchlist: [
+      { name: "Acme", ats: "greenhouse" as const, slug: "acme", tracks: ["fde" as const] },
+      { name: "Acme", ats: "lever" as const, slug: "beta", tracks: ["fde" as const] },
+      { name: "Gamma", ats: "ashby" as const, slug: "gamma", tracks: ["fde" as const] },
+      { name: "Broken", ats: "greenhouse" as const, slug: "broken", tracks: ["fde" as const] },
+    ],
+    connections: parseConnectionsCsv(fixture("Connections.csv")),
+    seenIds: new Set<string>(["lever:beta:abc-1"]),
+    scorer: { score: async (job: { id: string; title: string }) => ({
+      jobId: job.id, score: job.title.includes("Forward") ? 84 : 60, grade: "B" as const, track: "fde" as const, reasons: [], matchedSkills: [],
+      missingSkills: [], seniorityFit: "match" as const, workAuthFlag: false, summary: "" }) },
+    fetcher: fakeFetch({ "boards/acme": fixture("greenhouse.json"), "postings/beta": fixture("lever.json"), "job-board/gamma": fixture("ashby.json") }),
+    now: new Date("2026-12-05T00:00:00Z"),
+  });
+
+  it("collects, dedupes, filters, scores, boosts referrals and logs every source", async () => {
+    const r = await runScan(deps());
+    expect(r.logs).toHaveLength(4);
+    expect(r.logs.find((l) => l.target === "broken")).toMatchObject({ ok: false, count: 0 });
+    expect(r.fetched).toBe(8);
+    expect(r.afterDedupe).toBe(7); // Lever "Senior Manager, ML" duplicates Greenhouse 103
+    expect(r.newJobs).toBe(6); // abc-1 already seen
+    expect(r.dropped).toEqual({ "excluded title keyword": 1, "title not relevant": 1, "not senior": 1, "too old": 1 });
+    const fde = r.scored.find((s) => s.job.title.startsWith("Forward"))!;
+    expect(fde.referrals.map((c) => c.firstName)).toEqual(["Priya"]);
+    expect(fde.score).toBe(92); // 84 + 5 referral + 3 fresh
+    expect(r.autoApproved).toEqual([fde.jobId]);
+  });
+
+  it("respects the per-scan scoring budget", async () => {
+    const r = await runScan({ ...deps(), maxScoresPerScan: 1 });
+    expect(r.scored).toHaveLength(1);
+  });
+});

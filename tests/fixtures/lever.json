@@ -1,0 +1,4 @@
+[
+ {"id":"abc-1","text":"Staff AI Engineer","hostedUrl":"https://jobs.lever.co/beta/abc-1","applyUrl":"https://jobs.lever.co/beta/abc-1/apply","createdAt":1764835200000,"workplaceType":"remote","descriptionPlain":"Agentic systems, LangGraph.","categories":{"location":"United States"},"salaryRange":{"min":200000,"max":260000,"interval":"per-year-salary"}},
+ {"id":"abc-2","text":"Senior Manager, Machine Learning","hostedUrl":"https://jobs.lever.co/beta/abc-2","createdAt":1764835200000,"workplaceType":"onsite","descriptionPlain":"dup of greenhouse 103","categories":{"location":"Dallas, TX"}}
+]

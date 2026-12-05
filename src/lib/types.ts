@@ -1,0 +1,78 @@
+/** One job posting, normalized from any source. */
+export interface Job {
+  /** Stable id: `${source}:${sourceId}` */
+  id: string;
+  source: SourceName;
+  sourceId: string;
+  title: string;
+  company: string;
+  location: string;
+  remote: boolean;
+  url: string;
+  applyUrl?: string;
+  description: string;
+  postedAt?: string; // ISO date
+  salaryMin?: number;
+  salaryMax?: number;
+  /** ATS behind the posting, used to pick the apply strategy. */
+  ats?: "greenhouse" | "lever" | "ashby" | "workday" | "linkedin" | "other";
+  easyApply?: boolean;
+}
+
+export type SourceName =
+  | "greenhouse"
+  | "lever"
+  | "ashby"
+  | "linkedin_jobs"
+  | "linkedin_posts"
+  | "indeed"
+  | "career_pages";
+
+export interface WatchCompany {
+  name: string;
+  ats: "greenhouse" | "lever" | "ashby" | "other";
+  /** Board token / company slug on the ATS, or the careers URL for "other". */
+  slug: string;
+  tracks: TrackId[];
+}
+
+export type TrackId = "fde" | "ai_manager" | "genai_architect";
+
+export interface Track {
+  id: TrackId;
+  name: string;
+  resumeKey: string;
+  titles: string[];
+}
+
+/** Everything a user can change in the admin portal. */
+export interface SearchSettings {
+  tracks: Track[];
+  includeKeywords: string[];
+  excludeTitleKeywords: string[];
+  locations: string[]; // e.g. "Dallas", "Plano", "Irving"
+  allowRemote: boolean;
+  remoteCountry: string; // "United States"
+  maxPostingAgeDays: number;
+  salaryFloor?: number;
+  blockedCompanies: string[];
+  scoreThreshold: number; // 0-100; below is hidden
+  autoApproveThreshold: number | null; // null = never auto-approve
+  cadenceHours: number;
+  sources: Record<SourceName, boolean>;
+  dailyApplyCap: number;
+  monthlyBudgetUsd: number;
+}
+
+export interface ScoreResult {
+  jobId: string;
+  score: number; // 0-100
+  grade: "A" | "B" | "C" | "D" | "F";
+  track: TrackId;
+  reasons: string[];
+  matchedSkills: string[];
+  missingSkills: string[];
+  seniorityFit: "under" | "match" | "over";
+  workAuthFlag: boolean;
+  summary: string;
+}

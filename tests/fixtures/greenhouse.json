@@ -1,0 +1,6 @@
+{"jobs":[
+ {"id":101,"title":"Forward Deployed Engineer, Applied AI","absolute_url":"https://job-boards.greenhouse.io/acme/jobs/101","first_published":"2026-12-04T10:00:00Z","location":{"name":"Remote - US"},"content":"&lt;p&gt;Build LLM agents with customers. Python, RAG, evals.&lt;/p&gt;"},
+ {"id":102,"title":"Software Engineering Intern","absolute_url":"https://job-boards.greenhouse.io/acme/jobs/102","first_published":"2026-12-04T10:00:00Z","location":{"name":"San Francisco, CA"},"content":"<p>Intern</p>"},
+ {"id":103,"title":"Senior Manager, Machine Learning","absolute_url":"https://job-boards.greenhouse.io/acme/jobs/103","first_published":"2026-12-01T10:00:00Z","location":{"name":"Dallas, TX"},"content":"<p>Lead a team of ML engineers.</p>"},
+ {"id":104,"title":"Account Executive","absolute_url":"https://job-boards.greenhouse.io/acme/jobs/104","first_published":"2026-12-03T10:00:00Z","location":{"name":"Remote"},"content":"<p>Sales</p>"}
+]}
