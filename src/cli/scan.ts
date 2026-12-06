@@ -1,3 +1,4 @@
+import { foreignOnly } from "@/agents/filter";
 import { checkedRecently, discoverBoard, noBoardNote } from "@/agents/discover";
 import type { WatchCompany } from "@/lib/types";
 /**
@@ -70,6 +71,16 @@ async function discoverBoards(db: ReturnType<typeof serviceClient>, u: Awaited<R
   console.log(`board discovery: checked ${due.length} website-only companies, switched ${switched} to free feeds; ${left} still website-only`);
 }
 
+/** Jobs to review that turned out to be outside the US (scored before that filter existed) move to archived. */
+async function archiveForeign(db: ReturnType<typeof serviceClient>, userId: string) {
+  const { data } = await db.from("jobs").select("id, location").eq("user_id", userId).eq("status", "new").limit(1000);
+  const ids = (data ?? []).filter((j) => foreignOnly(j.location ?? "")).map((j) => j.id);
+  if (!ids.length) return;
+  const { error } = await db.from("jobs").update({ status: "archived", status_at: new Date().toISOString() }).eq("user_id", userId).in("id", ids);
+  if (error) throw error;
+  console.log(`archived ${ids.length} jobs to review that are located only outside the US`);
+}
+
 async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
@@ -99,6 +110,7 @@ async function main() {
     const lastLinkedinJobsAt = (recent ?? []).find((r) => (r.source_logs ?? []).some((l: { source: string; ok: boolean; target: string }) =>
       l.source === "linkedin_jobs" && l.ok && !l.target.startsWith("skipped")))?.started_at ?? null;
     await discoverBoards(db, u).catch((e) => console.warn(`Board discovery failed: ${e.message}`));
+    await archiveForeign(db, u.userId).catch((e) => console.warn(`Foreign job cleanup failed: ${e.message}`));
     const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
     const { data: monthRuns } = await db.from("scan_runs").select("apify_cost_usd").eq("user_id", u.userId).gte("started_at", monthStart.toISOString());
     const apifySpentThisMonthUsd = (monthRuns ?? []).reduce((a, r) => a + Number(r.apify_cost_usd ?? 0), 0);
