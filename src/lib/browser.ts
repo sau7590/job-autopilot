@@ -18,3 +18,23 @@ export async function api<T>(path: string, body: unknown): Promise<T> {
   if (!res.ok) throw new Error(await res.text());
   return res.json() as Promise<T>;
 }
+
+async function authHeader() {
+  const { data } = await supabase().auth.getSession();
+  return { authorization: `Bearer ${data.session?.access_token ?? ""}` };
+}
+
+/** Uploads a file with form fields to an API route. */
+export async function apiUpload<T>(path: string, fields: Record<string, string | File>): Promise<T> {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  const res = await fetch(path, { method: "POST", headers: await authHeader(), body: form });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json() as Promise<T>;
+}
+
+export async function apiGet<T>(path: string): Promise<T> {
+  const res = await fetch(path, { headers: await authHeader() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json() as Promise<T>;
+}

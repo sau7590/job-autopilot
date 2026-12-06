@@ -39,3 +39,7 @@ label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
 .list-editor { display:flex; flex-direction:column; gap:6px; margin-top:4px; }
 .list-item { flex-wrap:nowrap; } .list-item input { flex:1; }
 .savebar { position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--line); padding:10px 0; margin-top:16px; display:flex; gap:12px; align-items:center; z-index:2; }
+.upload-btn { display:inline-block; margin:0; cursor:pointer; }
+.button { display:inline-block; font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:6px 12px; border-radius:8px; }
+.button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+.link-inline { border:none; background:none; color:var(--accent); padding:0; text-decoration:underline; }

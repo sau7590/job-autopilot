@@ -62,6 +62,8 @@ export interface SearchSettings {
   sources: Record<SourceName, boolean>;
   dailyApplyCap: number;
   monthlyBudgetUsd: number;
+  /** Original uploaded resume files, kept in private storage. Set by the upload route. */
+  resumeFiles?: Record<string, { path: string; name: string; uploadedAt: string }>;
 }
 
 export interface ScoreResult {

@@ -36,7 +36,7 @@ Agents (`src/agents/`), each with tests in `tests/`:
 4. **Apify token.** console.apify.com > Settings > API & Integrations. Set a monthly usage limit under Billing.
 5. **Vercel.** Import this GitHub repo. Add environment variables from `.env.example` (web app section). Deploy.
 6. **GitHub Actions secrets.** Repo Settings > Secrets and variables > Actions: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `APIFY_TOKEN`.
-7. **First sign-in.** Open the Vercel URL, sign in with Google, open Settings: paste both resumes as text, check roles, locations and sources, Save. The watchlist is seeded automatically.
+7. **First sign-in.** Open the Vercel URL, sign in with Google, open Settings: upload both resumes (.docx or .pdf), check roles, locations and sources, Save. The watchlist is seeded automatically.
 8. **LinkedIn export.** LinkedIn > Settings > Data privacy > Get a copy of your data > Connections. Upload Connections.csv in Settings.
 9. **Gmail.** Signed in as the job inbox at script.google.com, create a project, paste `scripts/gmail-connector.gs`, set `APP_URL` and `SECRET` from Settings, run `install`.
 10. **First scan.** GitHub > Actions > Scan jobs > Run workflow (tick "force").

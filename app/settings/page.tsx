@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/browser";
+import { apiGet, apiUpload, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { ListEditor } from "@/ui/ListEditor";
 import { DEFAULT_SETTINGS, DEFAULT_WATCHLIST } from "@/config/defaults";
@@ -21,6 +21,7 @@ export default function Settings() {
   const [msg, setMsg] = useState("");
   const [loadError, setLoadError] = useState("");
   const [dirty, setDirty] = useState(false);
+  const [uploading, setUploading] = useState<string | null>(null);
   const wl = useData(() => supabase().from("watchlist").select("*").order("name"));
   const [newCo, setNewCo] = useState({ name: "", ats: "other", slug: "" });
 
@@ -60,6 +61,23 @@ export default function Settings() {
     if (!error) setDirty(false);
   };
   const up = (patch: Partial<SearchSettings>) => { setS({ ...s, ...patch }); setDirty(true); };
+  const uploadResume = async (key: string, file: File) => {
+    setUploading(key);
+    try {
+      const r = await apiUpload<{ text: string; file: { path: string; name: string; uploadedAt: string } }>("/api/resume", { key, file });
+      setProf({ ...prof, resumes: { ...prof.resumes, [key]: r.text } });
+      setS({ ...s, resumeFiles: { ...(s.resumeFiles ?? {}), [key]: r.file } });
+      setMsg(`Uploaded ${file.name}. Its text is below; edit it if anything looks off, then Save.`);
+    } catch (e) {
+      setMsg(`Upload failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setUploading(null);
+    }
+  };
+  const downloadResume = async (key: string) => {
+    try { window.open((await apiGet<{ url: string }>(`/api/resume?key=${key}`)).url, "_blank"); }
+    catch (e) { setMsg(`Download failed: ${e instanceof Error ? e.message : String(e)}`); }
+  };
   const seedWatchlist = async () => {
     const { error } = await supabase().from("watchlist").upsert(DEFAULT_WATCHLIST.map((c) => ({ ...c, user_id: prof.user_id })), { onConflict: "user_id,ats,slug", ignoreDuplicates: true });
     setMsg(error ? `Watchlist not loaded: ${error.message}` : "Starter watchlist loaded.");
@@ -138,7 +156,22 @@ export default function Settings() {
       <h2>Resumes and profile</h2>
       <div className="card">
         {["fde", "ai_manager"].map((k) => (
-          <div key={k}><label>{k === "fde" ? "FDE resume" : "AI Manager resume"}, pasted as text</label>
+          <div key={k} style={{ marginBottom: 16 }}>
+            <strong>{k === "fde" ? "FDE resume" : "AI Manager resume"}</strong>
+            <div className="row" style={{ margin: "6px 0" }}>
+              <label className="upload-btn">
+                <input type="file" accept=".docx,.pdf,.txt" style={{ display: "none" }} disabled={uploading === k}
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadResume(k, f); e.target.value = ""; }} />
+                <span className="button primary">{uploading === k ? "Reading file…" : s.resumeFiles?.[k] ? "Replace file" : "Upload .docx or .pdf"}</span>
+              </label>
+              {s.resumeFiles?.[k] && (
+                <span className="small">
+                  {s.resumeFiles[k].name} · uploaded {new Date(s.resumeFiles[k].uploadedAt).toLocaleDateString()} ·{" "}
+                  <button className="link-inline" onClick={() => downloadResume(k)}>Download</button>
+                </span>
+              )}
+            </div>
+            <label>Text used for scoring and tailoring (filled from the file; you can edit or paste instead)</label>
             <textarea rows={6} value={prof.resumes[k] ?? ""} onChange={(e) => { setProf({ ...prof, resumes: { ...prof.resumes, [k]: e.target.value } }); setDirty(true); }} /></div>
         ))}
         <label>Notes for scoring and writing: what you want, what to avoid, work authorization, notice period</label>
