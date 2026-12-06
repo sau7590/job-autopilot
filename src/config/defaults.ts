@@ -175,4 +175,12 @@ const SEEDS: Seed[] = [
   ["Geneia", "other", "geneia.com", M], ["Cotiviti", "other", "cotiviti.com", M], ["Change Healthcare (Optum)", "other", "optum.com", M],
 ];
 
-export const DEFAULT_WATCHLIST: WatchCompany[] = SEEDS.map(([name, ats, slug, tracks]) => ({ name, ats, slug, tracks }));
+/** One entry per ATS + slug (the database's unique key); repeated sites merge their tracks. */
+export const DEFAULT_WATCHLIST: WatchCompany[] = [
+  ...SEEDS.reduce((m, [name, ats, slug, tracks]) => {
+    const key = `${ats}:${slug.toLowerCase()}`;
+    const prev = m.get(key);
+    m.set(key, prev ? { ...prev, tracks: [...new Set([...prev.tracks, ...tracks])] } : { name, ats, slug, tracks });
+    return m;
+  }, new Map<string, WatchCompany>()).values(),
+];

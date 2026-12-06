@@ -2,13 +2,13 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
+import { ListEditor } from "@/ui/ListEditor";
 import { DEFAULT_SETTINGS, DEFAULT_WATCHLIST } from "@/config/defaults";
 import { parseConnectionsCsv } from "@/agents/referrals";
 import type { SearchSettings, SourceName } from "@/lib/types";
 
 type Profile = { user_id: string; settings: Partial<SearchSettings>; resumes: Record<string, string>; preferences: string; inbound_secret: string };
 type WL = { id: number; name: string; ats: string; slug: string; enabled: boolean; tracks: string[] };
-const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 const SOURCE_LABELS: Record<SourceName, string> = {
   greenhouse: "Greenhouse career pages (free feed)", lever: "Lever career pages (free feed)", ashby: "Ashby career pages (free feed)",
   career_pages: "Workday and other career sites (Apify)", linkedin_jobs: "LinkedIn job search, no login (Apify)",
@@ -20,6 +20,7 @@ export default function Settings() {
   const [prof, setProf] = useState<Profile | null>(null);
   const [msg, setMsg] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [dirty, setDirty] = useState(false);
   const wl = useData(() => supabase().from("watchlist").select("*").order("name"));
   const [newCo, setNewCo] = useState({ name: "", ats: "other", slug: "" });
 
@@ -32,7 +33,7 @@ export default function Settings() {
         // First sign-in: create the profile and seed the watchlist.
         const ins = await supabase().from("profiles").insert({ user_id: u.user!.id, settings: DEFAULT_SETTINGS, display_name: u.user!.email });
         if (ins.error) return setLoadError(ins.error.message);
-        const seed = await supabase().from("watchlist").insert(DEFAULT_WATCHLIST.map((c) => ({ ...c, user_id: u.user!.id })));
+        const seed = await supabase().from("watchlist").upsert(DEFAULT_WATCHLIST.map((c) => ({ ...c, user_id: u.user!.id })), { onConflict: "user_id,ats,slug", ignoreDuplicates: true });
         if (seed.error) setMsg(`Watchlist not seeded: ${seed.error.message}`);
         ({ data, error } = await supabase().from("profiles").select("*").maybeSingle());
         if (error || !data) return setLoadError(error?.message ?? "Profile was not created");
@@ -56,8 +57,19 @@ export default function Settings() {
   const save = async () => {
     const { error } = await supabase().from("profiles").update({ settings: s, resumes: prof.resumes, preferences: prof.preferences }).eq("user_id", prof.user_id);
     setMsg(error ? `Not saved: ${error.message}` : "Saved. The next scan uses these settings.");
+    if (!error) setDirty(false);
   };
-  const up = (patch: Partial<SearchSettings>) => setS({ ...s, ...patch });
+  const up = (patch: Partial<SearchSettings>) => { setS({ ...s, ...patch }); setDirty(true); };
+  const seedWatchlist = async () => {
+    const { error } = await supabase().from("watchlist").upsert(DEFAULT_WATCHLIST.map((c) => ({ ...c, user_id: prof.user_id })), { onConflict: "user_id,ats,slug", ignoreDuplicates: true });
+    setMsg(error ? `Watchlist not loaded: ${error.message}` : "Starter watchlist loaded.");
+    wl.reload();
+  };
+  const updateCompany = async (id: number, patch: Partial<WL>) => {
+    const { error } = await supabase().from("watchlist").update(patch).eq("id", id);
+    if (error) setMsg(`Not saved: ${error.message}`);
+    wl.reload();
+  };
   const uploadConnections = async (file: File) => {
     const conns = parseConnectionsCsv(await file.text());
     await supabase().from("connections").delete().eq("user_id", prof.user_id);
@@ -77,24 +89,25 @@ export default function Settings() {
       {s.tracks.map((t, i) => (
         <div className="card" key={t.id}>
           <strong>{t.name}</strong> <span className="muted small">uses the {t.resumeKey === "ai_manager" ? "AI Manager" : "FDE"} resume</span>
-          <label>Job titles to search, one per line</label>
-          <textarea rows={6} value={t.titles.join("\n")} onChange={(e) => { const tracks = [...s.tracks]; tracks[i] = { ...t, titles: lines(e.target.value) }; up({ tracks }); }} />
+          <label>Job titles to search ({t.titles.length})</label>
+          <ListEditor items={t.titles} placeholder="Add a job title, e.g. Principal AI Engineer"
+            onChange={(titles) => { const tracks = [...s.tracks]; tracks[i] = { ...t, titles }; up({ tracks }); }} />
         </div>
       ))}
       <div className="card">
-        <label>Keywords that make a title relevant, one per line</label>
-        <textarea rows={4} value={s.includeKeywords.join("\n")} onChange={(e) => up({ includeKeywords: lines(e.target.value) })} />
-        <label>Skip titles containing, one per line</label>
-        <textarea rows={3} value={s.excludeTitleKeywords.join("\n")} onChange={(e) => up({ excludeTitleKeywords: lines(e.target.value) })} />
-        <label>Never show these companies, one per line</label>
-        <textarea rows={2} value={s.blockedCompanies.join("\n")} onChange={(e) => up({ blockedCompanies: lines(e.target.value) })} />
+        <label>Keywords that make a title relevant</label>
+        <ListEditor items={s.includeKeywords} placeholder="Add a keyword, e.g. agentic" onChange={(includeKeywords) => up({ includeKeywords })} />
+        <label>Skip titles containing</label>
+        <ListEditor items={s.excludeTitleKeywords} placeholder="Add a word to skip, e.g. sales" onChange={(excludeTitleKeywords) => up({ excludeTitleKeywords })} />
+        <label>Never show these companies</label>
+        <ListEditor items={s.blockedCompanies} placeholder="Add a company to hide" onChange={(blockedCompanies) => up({ blockedCompanies })} />
       </div>
 
       <h2>Where</h2>
       <div className="card">
         <label><input type="checkbox" style={{ width: "auto" }} checked={s.allowRemote} onChange={(e) => up({ allowRemote: e.target.checked })} /> Include remote roles in {s.remoteCountry}</label>
-        <label>On-site or hybrid locations, one per line</label>
-        <textarea rows={4} value={s.locations.join("\n")} onChange={(e) => up({ locations: lines(e.target.value) })} />
+        <label>On-site or hybrid locations</label>
+        <ListEditor items={s.locations} placeholder="Add a city or state, e.g. Austin" onChange={(locations) => up({ locations })} />
         <label>Salary floor, US dollars per year (blank for none)</label>
         <input type="number" value={s.salaryFloor ?? ""} onChange={(e) => up({ salaryFloor: e.target.value ? Number(e.target.value) : undefined })} />
         <label>Ignore postings older than (days)</label>
@@ -126,12 +139,11 @@ export default function Settings() {
       <div className="card">
         {["fde", "ai_manager"].map((k) => (
           <div key={k}><label>{k === "fde" ? "FDE resume" : "AI Manager resume"}, pasted as text</label>
-            <textarea rows={6} value={prof.resumes[k] ?? ""} onChange={(e) => setProf({ ...prof, resumes: { ...prof.resumes, [k]: e.target.value } })} /></div>
+            <textarea rows={6} value={prof.resumes[k] ?? ""} onChange={(e) => { setProf({ ...prof, resumes: { ...prof.resumes, [k]: e.target.value } }); setDirty(true); }} /></div>
         ))}
         <label>Notes for scoring and writing: what you want, what to avoid, work authorization, notice period</label>
-        <textarea rows={4} value={prof.preferences} onChange={(e) => setProf({ ...prof, preferences: e.target.value })} />
+        <textarea rows={4} value={prof.preferences} onChange={(e) => { setProf({ ...prof, preferences: e.target.value }); setDirty(true); }} />
       </div>
-      <button className="primary" onClick={save}>Save settings</button>
 
       <h2>LinkedIn connections (for referrals)</h2>
       <div className="card">
@@ -147,6 +159,8 @@ export default function Settings() {
       </div>
 
       <h2>Company watchlist ({list.length})</h2>
+      <p className="muted small">Changes here save right away. Edit a name or address in place, untick to pause a company, or remove it.</p>
+      {list.length === 0 && <div className="card row"><span>Your watchlist is empty.</span><button className="primary" onClick={seedWatchlist}>Load the starter list of {DEFAULT_WATCHLIST.length} companies</button></div>}
       <div className="card row">
         <input placeholder="Company name" value={newCo.name} onChange={(e) => setNewCo({ ...newCo, name: e.target.value })} style={{ flex: 2 }} />
         <select value={newCo.ats} onChange={(e) => setNewCo({ ...newCo, ats: e.target.value })} style={{ flex: 1 }}>
@@ -159,10 +173,20 @@ export default function Settings() {
         <tbody>{list.map((c) => (
           <tr key={c.id}>
             <td><input type="checkbox" style={{ width: "auto" }} checked={c.enabled} onChange={async (e) => { await supabase().from("watchlist").update({ enabled: e.target.checked }).eq("id", c.id); wl.reload(); }} /></td>
-            <td>{c.name}</td><td className="small">{c.ats === "other" ? `${c.slug} career site` : `${c.ats}: ${c.slug}`}</td>
+            <td><input defaultValue={c.name} onBlur={(e) => e.target.value.trim() && e.target.value !== c.name && updateCompany(c.id, { name: e.target.value.trim() })} /></td>
+            <td className="small"><div className="row list-item">
+              <select defaultValue={c.ats} onChange={(e) => updateCompany(c.id, { ats: e.target.value })} style={{ width: 130 }}>
+                <option value="other">Website</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option>
+              </select>
+              <input defaultValue={c.slug} onBlur={(e) => e.target.value.trim() && e.target.value !== c.slug && updateCompany(c.id, { slug: e.target.value.trim() })} />
+            </div></td>
             <td className="small muted">{c.tracks.join(", ")}</td>
             <td><button onClick={async () => { await supabase().from("watchlist").delete().eq("id", c.id); wl.reload(); }}>Remove</button></td>
           </tr>))}</tbody></table>
+      <div className="savebar">
+        <button className="primary" onClick={save} disabled={!dirty}>Save settings</button>
+        <span className="muted small">{dirty ? "You have unsaved changes to roles, locations, scoring or resumes." : "All changes saved."}</span>
+      </div>
     </>
   );
 }

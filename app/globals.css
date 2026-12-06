@@ -36,3 +36,6 @@ label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
   nav a { white-space:nowrap; } .brand { display:none; } main { padding:14px; }
   table, thead, tbody, tr, td { display:block; } thead { display:none; } td { border:none; padding:3px 10px; } tr { border-bottom:1px solid var(--line); padding:8px 0; }
 }
+.list-editor { display:flex; flex-direction:column; gap:6px; margin-top:4px; }
+.list-item { flex-wrap:nowrap; } .list-item input { flex:1; }
+.savebar { position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--line); padding:10px 0; margin-top:16px; display:flex; gap:12px; align-items:center; z-index:2; }
