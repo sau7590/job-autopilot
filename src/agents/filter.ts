@@ -29,6 +29,14 @@ const TOO_JUNIOR = /\b(intern|internship|junior|jr\.?|entry level|new grad|gradu
 
 /** Listings open to the whole country ("United States", "USCA", "Remote - US", "Central - United States"). */
 const NATIONWIDE = /^(remote\s*[-,:]?\s*)?(united states( of america)?|usa?|u\.s\.a?\.?|usca|us\s*&\s*canada|north america|americas|central\s*-\s*united states|anywhere in (the )?(us|united states))(\s*[-,(]\s*remote\)?)?$/i;
+const US_HINT = /\b(united states|usa?|u\.s\.?|americas?|north america|usca|alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|nyc|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|san francisco|seattle|austin|dallas|boston|chicago|denver|atlanta|los angeles|sf|bay area|foster city|palo alto|mountain view|sunnyvale|san jose)\b|,\s*[A-Z]{2}\b/i;
+const FOREIGN = /\b(europe|emea|apac|latam|uk|united kingdom|england|london|ireland|dublin|germany|munich|berlin|france|paris|netherlands|amsterdam|spain|madrid|barcelona|italy|poland|warsaw|prague|czech|switzerland|zurich|sweden|stockholm|denmark|norway|finland|portugal|lisbon|israel|tel aviv|india|bangalore|bengaluru|hyderabad|pune|mumbai|delhi|gurgaon|noida|chennai|singapore|japan|tokyo|korea|seoul|china|beijing|shanghai|hong kong|taiwan|australia|sydney|melbourne|new zealand|canada|toronto|vancouver|montreal|mexico|brazil|sao paulo|argentina|colombia|uae|united arab emirates|dubai|abu dhabi|saudi|riyadh|middle east|qatar|south africa|nigeria|kenya|philippines|manila|vietnam|indonesia|malaysia|thailand|romania|ukraine|turkey|egypt)\b/i;
+
+/** A location that names only places outside the United States, e.g. "Europe; London; Paris" or "Remote - Canada". */
+export function foreignOnly(location: string): boolean {
+  return !!location && FOREIGN.test(location) && !US_HINT.test(location.replace(/\b(uk|ae|in|ca)\b/gi, ""));
+}
+
 export function nationwide(location: string): boolean {
   return location.split(/[;|]/).some((part) => NATIONWIDE.test(part.trim()));
 }
@@ -67,6 +75,8 @@ export function applyRules(jobs: Job[], s: SearchSettings, now = new Date()): Fi
       if (s.excludeTitleKeywords.some((k) => title.includes(k.toLowerCase()))) return "excluded title keyword";
       const t = titleReason(job, s, titleWords);
       if (t) return t;
+      // "Remote" in a job outside the US (Europe, India, Canada...) is not remote for a US-based search.
+      if (/united states|^us$|usa/i.test(s.remoteCountry) && foreignOnly(job.location)) return "location";
       const locOk =
         (s.allowRemote && (job.remote || nationwide(job.location))) || locs.some((l) => job.location.toLowerCase().includes(l)) || job.location === "";
       if (!locOk) return "location";

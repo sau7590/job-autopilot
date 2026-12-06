@@ -77,3 +77,13 @@ describe("scoring order", () => {
     expect(priority(fde, DEFAULT_SETTINGS, now)).toBeGreaterThan(priority(generic, DEFAULT_SETTINGS, now));
   });
 });
+
+import { foreignOnly } from "@/agents/filter";
+describe("jobs outside the US", () => {
+  it("drops locations that name only foreign places, keeps US ones", () => {
+    for (const l of ["Europe; London; Paris; Berlin; United Kingdom; Prague", "Korea", "Abu Dhabi, UAE", "Munich, Germany", "London Office", "United Kingdom (Remote)", "Remote - Canada", "Bengaluru, India"])
+      expect(foreignOnly(l), l).toBe(true);
+    for (const l of ["Remote - US", "Dallas, TX", "United States", "San Francisco; Remote; Toronto; New York", "New York City", "Foster City, CA; NYC (SoHo)", "", "Remote"])
+      expect(foreignOnly(l), l).toBe(false);
+  });
+});
