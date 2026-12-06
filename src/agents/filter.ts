@@ -9,7 +9,7 @@ export function normalizeKey(job: Pick<Job, "company" | "title" | "location">): 
 
 /** Merge the same job seen on several sites. Prefers the employer's own ATS posting. */
 export function dedupe(jobs: Job[]): Job[] {
-  const rank: Record<string, number> = { greenhouse: 0, lever: 0, ashby: 0, career_pages: 1, linkedin_jobs: 2, indeed: 3, linkedin_posts: 4 };
+  const rank: Record<string, number> = { greenhouse: 0, lever: 0, ashby: 0, workday: 0, smartrecruiters: 0, career_pages: 1, linkedin_jobs: 2, indeed: 3, linkedin_posts: 4 };
   const best = new Map<string, Job>();
   for (const job of jobs) {
     const key = normalizeKey(job);
@@ -34,7 +34,7 @@ export function nationwide(location: string): boolean {
 }
 
 /** Sources that list only jobs that are open right now; their "posted" date is often months old even when the job was just reposted. */
-const LIVE_LISTINGS = new Set(["greenhouse", "lever", "ashby", "career_pages", "manual"]);
+const LIVE_LISTINGS = new Set(["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "career_pages", "manual"]);
 
 const titleWordsOf = (s: SearchSettings) => new Set(s.tracks.flatMap((t) => t.titles).map((t) => t.toLowerCase())
   .flatMap((t) => t.split(/\s+/)).filter((w) => w.length > 2 && !["and", "the", "of"].includes(w)));

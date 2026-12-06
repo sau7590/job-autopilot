@@ -24,6 +24,13 @@ export function pick(item: Item, ...keys: string[]): string | undefined {
   return undefined;
 }
 
+/** Apify refused to start a run because the account is out of credit or over its plan limit. */
+export class ApifyCreditError extends Error {
+  constructor(status: number) {
+    super(`Apify is out of credit or over its plan limit (HTTP ${status}). Apify sources are skipped until credit is added; the free sources still run.`);
+  }
+}
+
 /**
  * Starts an Actor run, waits for it to finish, and returns its dataset items.
  * Uses the async run API (not run-sync), because run-sync gives up with a 408 after 300 seconds.
@@ -42,6 +49,7 @@ export async function runActor(
     headers: { "content-type": "application/json", ...auth },
     body: JSON.stringify(input),
   });
+  if (start.status === 402 || start.status === 403) throw new ApifyCreditError(start.status);
   if (!start.ok) throw new Error(`Apify ${actor} failed to start: ${start.status}`);
   let run = ((await start.json()) as { data: ApifyRun }).data;
   const deadline = Date.now() + (timeoutSecs + 60) * 1000;

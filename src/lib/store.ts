@@ -38,7 +38,7 @@ export async function loadUsers(db: SupabaseClient): Promise<UserContext[]> {
     ]);
     out.push({
       userId: p.user_id,
-      settings: { ...DEFAULT_SETTINGS, ...(p.settings ?? {}) },
+      settings: { ...DEFAULT_SETTINGS, ...(p.settings ?? {}), sources: { ...DEFAULT_SETTINGS.sources, ...(p.settings?.sources ?? {}) } },
       resumes: p.resumes ?? {},
       preferences: p.preferences ?? "",
       watchlist: await healWatchlist(db, (wl.data ?? []) as (WatchCompany & { id: number })[]),
@@ -70,7 +70,7 @@ export async function healWatchlist(db: SupabaseClient, rows: (WatchCompany & { 
 
 /** Stores the latest fetch error (or clears it) on each career-page feed row so Settings can show broken entries. */
 export async function recordWatchlistHealth(db: SupabaseClient, userId: string, logs: ScanResult["logs"]) {
-  const ats = logs.filter((l) => l.source === "greenhouse" || l.source === "lever" || l.source === "ashby");
+  const ats = logs.filter((l) => ["greenhouse", "lever", "ashby", "workday", "smartrecruiters"].includes(l.source));
   await Promise.all(ats.map((l) =>
     db.from("watchlist").update({ last_error: l.ok ? null : (l.error ?? "failed").slice(0, 300) })
       .eq("user_id", userId).eq("ats", l.source).eq("slug", l.target)));

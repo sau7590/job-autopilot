@@ -71,6 +71,8 @@ export const DEFAULT_SETTINGS: SearchSettings = {
     linkedin_jobs: true,
     linkedin_posts: true,
     indeed: true,
+    workday: true,
+    smartrecruiters: true,
   },
   dailyApplyCap: 25,
   monthlyBudgetUsd: 40,

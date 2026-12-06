@@ -31,3 +31,23 @@ describe("finding a company's job board", () => {
     expect(slugCandidates("Cursor (Anysphere)", "cursor.com")).toEqual(["cursor"]);
   });
 });
+
+import { boardsFromHtml } from "@/lib/boards";
+describe("finding job boards on careers pages", () => {
+  it("spots Workday, Greenhouse, Lever, Ashby and SmartRecruiters links", () => {
+    const html = `<a href="https://adobe.wd5.myworkdayjobs.com/en-US/external_experienced">Jobs</a>
+      <iframe src="https://boards.greenhouse.io/embed/job_board?for=acme"></iframe>
+      <a href="https://jobs.lever.co/beta-co">x</a> <a href="https://jobs.ashbyhq.com/Gamma%20AI">y</a>
+      <a href="https://careers.smartrecruiters.com/Visa">z</a>`;
+    expect(boardsFromHtml(html)).toEqual([
+      { ats: "workday", slug: "adobe.wd5.myworkdayjobs.com/external_experienced" },
+      { ats: "greenhouse", slug: "acme" },
+      { ats: "lever", slug: "beta-co" },
+      { ats: "ashby", slug: "Gamma AI" },
+      { ats: "smartrecruiters", slug: "Visa" },
+    ]);
+  });
+  it("uses the address a careers link redirected to", () => {
+    expect(boardsFromHtml("", "https://walmart.wd5.myworkdayjobs.com/WalmartExternal")).toEqual([{ ats: "workday", slug: "walmart.wd5.myworkdayjobs.com/WalmartExternal" }]);
+  });
+});

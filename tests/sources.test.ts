@@ -105,3 +105,32 @@ describe("LinkedIn hiring posts", () => {
     expect(linkedinPostsInput(DEFAULT_SETTINGS, ["https://linkedin.com/in/a"]).authorUrls).toEqual(["https://linkedin.com/in/a"]);
   });
 });
+
+import { fetchWorkday, parseWorkdaySlug, workdayPostedOn } from "@/agents/sources/workday";
+describe("Workday feed", () => {
+  it("reads the site address and posted dates", () => {
+    expect(parseWorkdaySlug("adobe.wd5.myworkdayjobs.com/en-US/external_experienced")).toEqual({ host: "adobe.wd5.myworkdayjobs.com", tenant: "adobe", site: "external_experienced" });
+    const now = new Date("2026-12-06T12:00:00Z");
+    expect(workdayPostedOn("Posted 3 Days Ago", now)).toBe("2026-12-03T12:00:00.000Z");
+    expect(workdayPostedOn("Posted 30+ Days Ago", now)).toBe("2026-11-06T12:00:00.000Z");
+  });
+  it("searches, merges and fetches descriptions only for fitting titles", async () => {
+    const calls: string[] = [];
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/jobs")) {
+        const q = JSON.parse(String(init?.body)).searchText;
+        const postings = q === "AI" ? [{ title: "Senior Manager, Applied AI", externalPath: "/job/Dallas-TX/Senior-Manager--Applied-AI_R1", locationsText: "Dallas, TX", postedOn: "Posted Today" },
+          { title: "Payroll Specialist", externalPath: "/job/Austin/Payroll_R2", locationsText: "Austin, TX" }] : [];
+        return new Response(JSON.stringify({ total: postings.length, jobPostings: postings }));
+      }
+      return new Response(JSON.stringify({ jobPostingInfo: { jobDescription: "<p>Lead our applied AI team. Open to remote candidates in the US? This role is fully remote.</p>" } }));
+    }) as typeof fetch;
+    const jobs = await fetchWorkday({ name: "Acme", ats: "workday", slug: "acme.wd1.myworkdayjobs.com/External", tracks: [] }, fetcher, DEFAULT_SETTINGS);
+    expect(jobs.map((j) => j.title)).toEqual(["Senior Manager, Applied AI", "Payroll Specialist"]);
+    expect(jobs[0].description).toContain("applied AI team");
+    expect(jobs[0].remote).toBe(true);
+    expect(jobs[1].description).toBe("");
+    expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(1);
+  });
+});

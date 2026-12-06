@@ -3,7 +3,9 @@ import type { Fetcher } from "@/lib/http";
 import { fetchGreenhouse } from "./sources/greenhouse";
 import { fetchLever } from "./sources/lever";
 import { fetchAshby } from "./sources/ashby";
-import { APIFY_ACTORS, careerPagesInput, mapCareerPageJob, linkedinJobsInput, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor } from "./sources/apify";
+import { APIFY_ACTORS, careerPagesInput, mapCareerPageJob, linkedinJobsInput, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor as runApifyActor, ApifyCreditError } from "./sources/apify";
+import { fetchWorkday } from "./sources/workday";
+import { fetchSmartRecruiters } from "./sources/smartrecruiters";
 import { applyRules, dedupe, priority, titleReason } from "./filter";
 import { contactsAt, type Connection } from "./referrals";
 import { adjustedScore, gradeFor } from "./scorer";
@@ -81,13 +83,19 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
   return out;
 }
 
+const ATS_SOURCES = new Set<string>(["greenhouse", "lever", "ashby", "workday", "smartrecruiters"]);
+
 export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: SourceRunLog[] }> {
   const { settings: s, fetcher } = deps;
   const logs: SourceRunLog[] = [];
   const jobs: Job[] = [];
-  const atsFns = { greenhouse: fetchGreenhouse, lever: fetchLever, ashby: fetchAshby } as const;
+  const atsFns = {
+    greenhouse: fetchGreenhouse, lever: fetchLever, ashby: fetchAshby,
+    workday: (c: WatchCompany, f?: Fetcher) => fetchWorkday(c, f, s),
+    smartrecruiters: (c: WatchCompany, f?: Fetcher) => fetchSmartRecruiters(c, f, s),
+  } as const;
 
-  const atsCompanies = deps.watchlist.filter((c) => c.ats !== "other" && s.sources[c.ats]);
+  const atsCompanies = deps.watchlist.filter((c) => c.ats !== "other" && s.sources[c.ats] !== false);
   await pool(atsCompanies, deps.concurrency ?? 8, async (c) => {
     const fn = atsFns[c.ats as keyof typeof atsFns];
     const [res, ms, error] = await timed(() => fn(c, fetcher));
@@ -97,6 +105,12 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
 
   if (deps.apifyToken) {
     const token = deps.apifyToken;
+    // Once Apify says it is out of credit, don't start (or pay for) any more runs this scan.
+    let outOfCredit: Error | null = null;
+    const runActor: typeof runApifyActor = async (...args) => {
+      if (outOfCredit) throw outOfCredit;
+      try { return await runApifyActor(...args); } catch (e) { if (e instanceof ApifyCreditError) outOfCredit = e; throw e; }
+    };
     const domains = deps.watchlist.filter((c) => c.ats === "other").map((c) => c.slug);
     if (s.sources.career_pages && domains.length) {
       const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.careerPages, careerPagesInput(domains, s), token, fetcher, 600));
@@ -132,15 +146,18 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
   const now = deps.now ?? new Date();
   const { jobs, logs } = await collect(deps);
   const unique = dedupe([...jobs, ...(deps.backlog ?? [])]);
+  const uniqueIds = new Set(unique.map((j) => j.id));
+  // Waiting jobs (for example from alert emails) that turned out to be the same as a company job board posting.
+  const duplicates = (deps.backlog ?? []).filter((j) => !uniqueIds.has(j.id)).map((job) => ({ job, reason: "duplicate of the company's own posting" }));
   // Per company feed, count openings whose title fits, so the portal can show "845 openings, 97 match your roles".
   const relevantBy = new Map<string, number>();
   for (const j of jobs) {
-    if (j.source !== "greenhouse" && j.source !== "lever" && j.source !== "ashby") continue;
+    if (!ATS_SOURCES.has(j.source)) continue;
     if (titleReason(j, deps.settings)) continue;
     const key = j.id.split(":").slice(0, 2).join(":");
     relevantBy.set(key, (relevantBy.get(key) ?? 0) + 1);
   }
-  for (const l of logs) if (l.ok && (l.source === "greenhouse" || l.source === "lever" || l.source === "ashby")) l.relevant = relevantBy.get(`${l.source}:${l.target}`) ?? 0;
+  for (const l of logs) if (l.ok && ATS_SOURCES.has(l.source)) l.relevant = relevantBy.get(`${l.source}:${l.target}`) ?? 0;
   const fresh = unique.filter((j) => !deps.seenIds.has(j.id));
   const { kept, dropped } = applyRules(fresh, deps.settings, now);
   const droppedCounts: Record<string, number> = {};
@@ -184,6 +201,6 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
     scoreAttempts: queue.length,
     scoreErrors: { count: errors.length, samples: [...new Set(errors.map((e) => e.slice(0, 300)))].slice(0, 5) },
     pending,
-    filtered: dropped,
+    filtered: [...dropped, ...duplicates],
   };
 }

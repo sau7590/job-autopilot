@@ -3,15 +3,23 @@ import { serviceClient } from "@/lib/store";
 import { fetchGreenhouse } from "@/agents/sources/greenhouse";
 import { fetchLever } from "@/agents/sources/lever";
 import { fetchAshby } from "@/agents/sources/ashby";
+import { fetchWorkday } from "@/agents/sources/workday";
+import { fetchSmartRecruiters } from "@/agents/sources/smartrecruiters";
 import { titleReason } from "@/agents/filter";
 import { DEFAULT_SETTINGS } from "@/config/defaults";
 import type { Job, SearchSettings, WatchCompany } from "@/lib/types";
-import { slugCandidates } from "@/lib/boards";
+import { boardsFromHtml, careersPages, slugCandidates, type Board } from "@/lib/boards";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const FEEDS = { greenhouse: fetchGreenhouse, lever: fetchLever, ashby: fetchAshby } as const;
+const FEEDS = {
+  greenhouse: (c: WatchCompany, f: typeof fetch) => fetchGreenhouse(c, f),
+  lever: (c: WatchCompany, f: typeof fetch) => fetchLever(c, f),
+  ashby: (c: WatchCompany, f: typeof fetch) => fetchAshby(c, f),
+  workday: (c: WatchCompany, f: typeof fetch, s?: SearchSettings) => fetchWorkday(c, f, s, 5),
+  smartrecruiters: (c: WatchCompany, f: typeof fetch, s?: SearchSettings) => fetchSmartRecruiters(c, f, s, 5),
+} as const;
 type Feed = keyof typeof FEEDS;
 
 interface CheckResult {
@@ -29,7 +37,8 @@ interface CheckResult {
 
 async function tryFeed(ats: Feed, slug: string, name: string, s: SearchSettings): Promise<CheckResult> {
   try {
-    const jobs: Job[] = await FEEDS[ats]({ name, ats, slug, tracks: [] }, (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(20000) }));
+    const f = ((url: RequestInfo | URL, init?: RequestInit) => fetch(url, { ...init, signal: AbortSignal.timeout(20000) })) as typeof fetch;
+    const jobs: Job[] = await FEEDS[ats]({ name, ats, slug, tracks: [] }, f, s);
     const fit = jobs.filter((j) => !titleReason(j, s));
     return { ok: jobs.length > 0, ats, slug, openings: jobs.length, relevant: fit.length, examples: fit.slice(0, 5).map((j) => `${j.title} (${j.location || "no location"})`),
       ...(jobs.length ? {} : { error: "The board exists but lists no openings" }) };
@@ -38,9 +47,23 @@ async function tryFeed(ats: Feed, slug: string, name: string, s: SearchSettings)
   }
 }
 
+/** Opens the company's usual careers pages and collects the job boards they link to or redirect to. */
+async function boardsFromCareersPage(domain: string): Promise<Board[]> {
+  const pages = careersPages(domain);
+  const results = await Promise.all(pages.map(async (url) => {
+    try {
+      const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(10000), headers: { "user-agent": "Mozilla/5.0 (compatible; JobAutopilot/1.0)" } });
+      if (!res.ok) return [];
+      return boardsFromHtml((await res.text()).slice(0, 2_000_000), res.url);
+    } catch { return []; }
+  }));
+  const seen = new Set<string>();
+  return results.flat().filter((b) => { const k = `${b.ats}:${b.slug.toLowerCase()}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
+}
+
 /**
  * Checks one watchlist company: does its job board answer, how many openings, and how many fit your roles.
- * For a company read from its website, it also looks for a free direct Greenhouse, Lever or Ashby board and switches to it when found.
+ * For a company read from its website, it also looks for a free direct board (Greenhouse, Lever, Ashby, Workday or SmartRecruiters), first from links on its careers page, then by guessing names, and switches to it when found.
  */
 export async function POST(req: Request) {
   try {
@@ -59,15 +82,16 @@ export async function POST(req: Request) {
     if (c.ats !== "other") {
       result = await tryFeed(c.ats as Feed, c.slug, c.name, s);
     } else {
-      result = { ok: true, ats: "other", slug: c.slug, note: "Read from the company website through Apify in each scan." };
-      search: for (const cand of slugCandidates(c.name, c.slug)) {
-        for (const ats of ["greenhouse", "lever", "ashby"] as Feed[]) {
-          const r = await tryFeed(ats, cand, c.name, s);
-          if (r.ok) {
-            const { error } = await db.from("watchlist").update({ ats, slug: cand, last_error: null }).eq("id", c.id).eq("user_id", userId);
-            if (!error) result = { ...r, switchedFrom: { ats: "other", slug: c.slug }, note: `Found its ${ats} job board, which is free and checked directly, so we switched to it.` };
-            break search;
-          }
+      result = { ok: true, ats: "other", slug: c.slug, note: "Read from the company website in each scan (needs Apify credit). No direct job board found yet." };
+      const found = await boardsFromCareersPage(c.slug);
+      const tries: Board[] = [...found, ...slugCandidates(c.name, c.slug).flatMap((cand) => (["greenhouse", "lever", "ashby"] as const).map((ats) => ({ ats, slug: cand })))];
+      for (const b of tries) {
+        const r = await tryFeed(b.ats, b.slug, c.name, s);
+        if (r.ok) {
+          const { error } = await db.from("watchlist").update({ ats: b.ats, slug: b.slug, last_error: null }).eq("id", c.id).eq("user_id", userId);
+          if (!error) result = { ...r, switchedFrom: { ats: "other", slug: c.slug }, note: `Found its ${b.ats} job board${found.includes(b) ? " linked from its careers page" : ""}. It is free and checked directly, so we switched to it.` };
+          else result = { ...r, note: `Found its ${b.ats} job board but could not save it: ${error.message}` };
+          break;
         }
       }
     }

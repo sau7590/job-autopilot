@@ -21,6 +21,8 @@ function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
   }
   for (const [src, e] of bySource) console.log(`source ${src}: ${e.ok} ok, ${e.fail} failed, ${e.jobs} jobs${e.errors.size ? ` | errors: ${[...e.errors].slice(0, 3).join(" || ")}` : ""}`);
   if (!process.env.APIFY_TOKEN) console.log("::warning::APIFY_TOKEN is not set, so LinkedIn jobs, hiring posts and Workday career sites were skipped");
+  const credit = r.logs.find((l) => l.error?.includes("out of credit"));
+  if (credit) console.log(`::warning::${credit.error}`);
   if (r.scoreErrors.count) console.log(`::warning::${r.scoreErrors.count} Claude scoring calls failed: ${r.scoreErrors.samples.join(" || ")}`);
 }
 

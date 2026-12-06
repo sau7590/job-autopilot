@@ -11,7 +11,7 @@ type WL = { name: string; ats: string; slug: string };
 type JobLite = { company: string; status: string };
 
 const SOURCE_LABEL: Record<string, string> = {
-  greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", career_pages: "Career sites (Apify)", linkedin_jobs: "LinkedIn jobs", linkedin_posts: "LinkedIn posts", indeed: "Indeed",
+  greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workday: "Workday", smartrecruiters: "SmartRecruiters", career_pages: "Career sites (Apify)", linkedin_jobs: "LinkedIn jobs", linkedin_posts: "LinkedIn posts", indeed: "Indeed",
 };
 const IN_LIST = new Set(["new", "approved", "applied", "snoozed", "skipped", "archived"]);
 

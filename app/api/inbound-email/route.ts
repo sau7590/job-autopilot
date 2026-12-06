@@ -2,7 +2,10 @@ import { timingSafeEqual } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import { makeClaude } from "@/lib/claude";
 import { classifyEmail, companyFromSubject, matchApplication, matchJob, quickLabel, STAGE_FOR_LABEL, type IncomingEmail, type InboxResult } from "@/agents/inbox";
-import { serviceClient } from "@/lib/store";
+import { jobRow, serviceClient } from "@/lib/store";
+import { isJobAlert, jobsFromAlert } from "@/agents/alerts";
+import { applyRules } from "@/agents/filter";
+import { DEFAULT_SETTINGS } from "@/config/defaults";
 
 export const maxDuration = 60;
 export const runtime = "nodejs";
@@ -36,7 +39,16 @@ export async function POST(req: Request) {
     const problems: string[] = [];
 
     // Label in parallel; if Claude fails, fall back to the rule-based label so mail is never lost.
+    // Job-alert emails (LinkedIn, Indeed, Glassdoor) become jobs; no Claude call needed to label them.
+    const alerts = fresh.filter((e) => isJobAlert(e));
+    let alertJobs = 0;
+    if (alerts.length) {
+      try { alertJobs = await saveAlertJobs(db, userId, alerts); }
+      catch (err) { problems.push(`Job alerts: ${errText(err)}`); }
+    }
+
     const labeled = await Promise.all(fresh.map(async (e): Promise<[IncomingEmail, InboxResult]> => {
+      if (alerts.includes(e)) return [e, { label: "job_alert", company: "", role: "", next_step: "", deadline: "" }];
       const fallback: InboxResult = { label: quickLabel(e) ?? "other", company: "", role: "", next_step: "", deadline: "" };
       if (!claude) return [e, fallback];
       try { return [e, await classifyEmail(claude, e)]; }
@@ -68,7 +80,7 @@ export async function POST(req: Request) {
       }
     }
     if (problems.length) console.error("inbound-email problems", problems);
-    return Response.json({ ok: true, received: body.emails.length, stored, confirmed, skippedAlreadySeen: seen.size, problems: [...new Set(problems)].slice(0, 5) });
+    return Response.json({ ok: true, received: body.emails.length, stored, confirmed, jobsFromAlerts: alertJobs, skippedAlreadySeen: seen.size, problems: [...new Set(problems)].slice(0, 5) });
   } catch (e) {
     console.error("inbound-email failed", e);
     return Response.json({ error: errText(e) }, { status: 500 });
@@ -100,4 +112,29 @@ async function recordConfirmation(db: Db, userId: string, e: IncomingEmail, c: I
   if (error) throw new Error(error.message);
   if (job) await db.from("jobs").update({ status: "applied", status_at: at }).eq("user_id", userId).eq("id", job.id);
   return data as AppRow;
+}
+
+/**
+ * Saves the jobs in alert emails: ones that pass your filters wait for the next scan to score them,
+ * the rest are kept as filtered with the reason. Jobs already in your list are left as they are.
+ */
+async function saveAlertJobs(db: Db, userId: string, emails: IncomingEmail[]): Promise<number> {
+  const { data: prof } = await db.from("profiles").select("settings").eq("user_id", userId).single();
+  const settings = { ...DEFAULT_SETTINGS, ...(prof?.settings ?? {}) };
+  const jobs = emails.flatMap((e) => jobsFromAlert(e));
+  if (!jobs.length) return 0;
+  const { kept, dropped } = applyRules(jobs, settings);
+  const now = new Date().toISOString();
+  const rows = [
+    ...kept.map((j) => ({ ...jobRow(userId, j), status: "pending", status_at: now })),
+    ...dropped.map(({ job, reason }) => ({ ...jobRow(userId, job), status: "filtered", status_at: now, filter_reason: reason })),
+  ];
+  const { error } = await db.from("jobs").upsert(rows, { onConflict: "user_id,id", ignoreDuplicates: true });
+  if (error) {
+    // Before migration 004 there is no pending/filtered status: show the matching jobs unscored in To review instead.
+    const fallback = kept.map((j) => ({ ...jobRow(userId, j), status: "new", status_at: now, summary: "From a job alert email. Not scored yet." }));
+    const r = await db.from("jobs").upsert(fallback, { onConflict: "user_id,id", ignoreDuplicates: true });
+    if (r.error) throw new Error(r.error.message);
+  }
+  return kept.length;
 }

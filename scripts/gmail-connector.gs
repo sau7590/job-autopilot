@@ -8,7 +8,7 @@
  */
 const APP_URL = 'https://YOUR-APP.vercel.app/api/inbound-email';
 const SECRET = 'PASTE-FROM-PORTAL';
-const MAX_BODY = 8000;
+const MAX_BODY = 30000; // job-alert emails list many jobs; keep them all
 
 function syncJobMail() {
   const props = PropertiesService.getScriptProperties();

@@ -17,6 +17,7 @@ const SOURCE_LABELS: Record<SourceName, string> = {
   greenhouse: "Greenhouse career pages (free feed)", lever: "Lever career pages (free feed)", ashby: "Ashby career pages (free feed)",
   career_pages: "Workday and other career sites (Apify)", linkedin_jobs: "LinkedIn job search, no login (Apify)",
   linkedin_posts: "Public LinkedIn hiring posts, no login (Apify)", indeed: "Indeed",
+  workday: "Workday career sites (free feed)", smartrecruiters: "SmartRecruiters career sites (free feed)",
 };
 
 export default function Settings() {
@@ -47,7 +48,7 @@ export default function Settings() {
         wl.reload();
       }
       setProf(data as Profile);
-      setS({ ...DEFAULT_SETTINGS, ...(data?.settings ?? {}) });
+      setS({ ...DEFAULT_SETTINGS, ...(data?.settings ?? {}), sources: { ...DEFAULT_SETTINGS.sources, ...(data?.settings?.sources ?? {}) } });
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -252,9 +253,9 @@ export default function Settings() {
       <div className="card row">
         <input placeholder="Company name" value={newCo.name} onChange={(e) => setNewCo({ ...newCo, name: e.target.value })} style={{ flex: 2 }} />
         <select value={newCo.ats} onChange={(e) => setNewCo({ ...newCo, ats: e.target.value })} style={{ flex: 1 }}>
-          <option value="other">Website domain</option><option value="greenhouse">Greenhouse board</option><option value="lever">Lever board</option><option value="ashby">Ashby board</option>
+          <option value="other">Website domain</option><option value="greenhouse">Greenhouse board</option><option value="lever">Lever board</option><option value="ashby">Ashby board</option><option value="workday">Workday site</option><option value="smartrecruiters">SmartRecruiters id</option>
         </select>
-        <input placeholder="domain.com or board slug" value={newCo.slug} onChange={(e) => setNewCo({ ...newCo, slug: e.target.value })} style={{ flex: 2 }} />
+        <input placeholder="domain.com, board name, or tenant.wd5.myworkdayjobs.com/site" value={newCo.slug} onChange={(e) => setNewCo({ ...newCo, slug: e.target.value })} style={{ flex: 2 }} />
         <button className="primary" onClick={async () => {
           const { data, error } = await supabase().from("watchlist").insert({ ...newCo, user_id: prof.user_id, tracks: ["fde", "ai_manager", "genai_architect"] }).select("id").single();
           if (error) { setMsg(`Not added: ${error.message}`); return; }
@@ -268,7 +269,7 @@ export default function Settings() {
             <td><input defaultValue={c.name} onBlur={(e) => e.target.value.trim() && e.target.value !== c.name && updateCompany(c.id, { name: e.target.value.trim() })} /></td>
             <td className="small"><div className="row list-item">
               <select defaultValue={c.ats} onChange={(e) => updateCompany(c.id, { ats: e.target.value })} style={{ width: 130 }}>
-                <option value="other">Website</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option>
+                <option value="other">Website</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="workday">Workday</option><option value="smartrecruiters">SmartRecruiters</option>
               </select>
               <input defaultValue={c.slug} onBlur={(e) => e.target.value.trim() && e.target.value !== c.slug && updateCompany(c.id, { slug: e.target.value.trim() })} />
             </div>{c.last_error && <div className="small" style={{ color: "var(--bad, #c0392b)" }} title={c.last_error}>Last scan failed: {String(c.last_error).slice(0, 80)}</div>}</td>

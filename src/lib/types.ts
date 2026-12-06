@@ -15,7 +15,7 @@ export interface Job {
   salaryMin?: number;
   salaryMax?: number;
   /** ATS behind the posting, used to pick the apply strategy. */
-  ats?: "greenhouse" | "lever" | "ashby" | "workday" | "linkedin" | "other";
+  ats?: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "linkedin" | "other";
   easyApply?: boolean;
 }
 
@@ -26,11 +26,13 @@ export type SourceName =
   | "linkedin_jobs"
   | "linkedin_posts"
   | "indeed"
-  | "career_pages";
+  | "career_pages"
+  | "workday"
+  | "smartrecruiters";
 
 export interface WatchCompany {
   name: string;
-  ats: "greenhouse" | "lever" | "ashby" | "other";
+  ats: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "other";
   /** Board token / company slug on the ATS, or the careers URL for "other". */
   slug: string;
   tracks: TrackId[];
