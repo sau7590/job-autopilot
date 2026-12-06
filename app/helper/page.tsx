@@ -26,7 +26,7 @@ export default function Helper() {
       <h2>Install (once, about 2 minutes)</h2>
       <div className="card">
         <ol>
-          <li><a href="/apply-helper.zip" download>Download the helper</a> and unzip it to a folder you&apos;ll keep (for example Documents\apply-helper).</li>
+          <li><a href="/apply-helper.zip" download>Download the helper</a> (version 1.1) and unzip it to a folder you&apos;ll keep (for example Documents\apply-helper).</li>
           <li>In Chrome, open <code>chrome://extensions</code> and turn on <b>Developer mode</b> (top right).</li>
           <li>Click <b>Load unpacked</b> and choose the unzipped folder. Pin <b>Job Autopilot Apply Helper</b> from the puzzle-piece menu.</li>
           <li>In <Link href="/settings">Settings</Link>, under <b>Applying on LinkedIn</b>, fill in your saved answers, press <b>Save settings</b>, then <b>Make a helper key</b>.</li>

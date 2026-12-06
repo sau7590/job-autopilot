@@ -14,6 +14,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   let status = "";
   function render() {
+    panel.style.display = state.jobId || dialog() ? "" : "none";
     if (state.minimized) { panel.innerHTML = `<button class="sec" id="jah-max">Apply Helper</button>`; panel.querySelector("#jah-max").onclick = () => { state.minimized = false; render(); }; return; }
     const i = state.info;
     const job = i?.job;
@@ -38,19 +39,52 @@
 
   // ---------- page helpers ----------
   const currentJobId = () => (location.href.match(/\/jobs\/view\/(\d+)/) || location.href.match(/currentJobId=(\d+)/) || [])[1] || "";
-  const dialog = () => [...document.querySelectorAll('[role="dialog"], .jobs-easy-apply-modal')].find((d) => /apply to|easy apply|contact info|resume|additional questions|review your application|application/i.test(d.innerText || "") && d.querySelector("form, input, select, textarea, button"));
+  // LinkedIn's Easy Apply form is a <dialog> (older pages: role="dialog"); some parts of the site render inside shadow roots.
+  const deepAll = (sel, root = document, out = []) => {
+    out.push(...root.querySelectorAll(sel));
+    for (const el of root.querySelectorAll("*")) if (el.shadowRoot) deepAll(sel, el.shadowRoot, out);
+    return out;
+  };
+  const dialog = () => deepAll('dialog[open], dialog, [role="dialog"], [aria-modal="true"], .jobs-easy-apply-modal').find((d) => /apply to|easy apply|contact info|resume|additional questions|review your application|application/i.test(d.innerText || "") && d.querySelector("form, input, select, textarea, button"));
   const text = (el) => (el?.innerText || el?.textContent || "").replace(/\s+/g, " ").trim();
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
 
   function labelFor(el, root) {
     if (el.getAttribute("aria-label")) return el.getAttribute("aria-label");
-    if (el.id) { const l = root.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l && text(l)) return text(l); }
+    if (el.id) { const l = (el.getRootNode().querySelector?.(`label[for="${CSS.escape(el.id)}"]`)) || root.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l && text(l)) return text(l); }
     const lab = el.closest("label"); if (lab && text(lab)) return text(lab);
     const group = el.closest("fieldset, [data-test-form-element], .fb-dash-form-element, .jobs-easy-apply-form-element, .artdeco-text-input--container");
     const leg = group?.querySelector("legend, label, .fb-dash-form-element__label, span[aria-hidden='true']");
     return text(leg) || el.getAttribute("placeholder") || el.name || "";
   }
-  const clean = (s) => s.replace(/\s*Required\s*$/i, "").replace(/(.{8,}?)\s*\1/, "$1").trim();
+  const clean = (s) => s.replace(/\s*\*\s*$/, "").replace(/\s*Required\s*$/i, "").replace(/\s*\*\s*$/, "").replace(/(.{8,}?)\s*\1/, "$1").trim();
+
+  /** The smallest ancestor holding all same-named radio buttons (LinkedIn's new forms don't use fieldsets). */
+  function groupOf(el) {
+    const same = el.name ? [...el.getRootNode().querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)] : [el];
+    let g = el.parentElement;
+    while (g && !same.every((i) => g.contains(i))) g = g.parentElement;
+    return g && g.parentElement && text(g) === same.map((i) => text(i.closest("label") || i.parentElement)).join(" ") ? g.parentElement : g;
+  }
+  /** An option's visible text: its label, or the nearest wrapper around this one input that has text. */
+  function optionLabel(input, group, root) {
+    const own = input.id ? text(input.getRootNode().querySelector?.(`label[for="${CSS.escape(input.id)}"]`)) : "";
+    if (own) return clean(own);
+    let e = input.parentElement;
+    while (e && e !== group) {
+      if (e.querySelectorAll(`input[type="${input.type}"]`).length > 1) break;
+      const t = text(e);
+      if (t) return clean(t);
+      e = e.parentElement;
+    }
+    return clean(input.value && input.value !== "on" ? input.value : "");
+  }
+  /** The question text of a radio group: the group's text minus its option labels. */
+  function questionText(group, inputs, root) {
+    let t = text(group);
+    for (const i of inputs) { const l = clean(labelFor(i, root)); if (l) t = t.replace(l, " "); }
+    return t.replace(/\s+/g, " ").trim().slice(0, 300);
+  }
 
   /** Reads every question on the current form page. */
   function readQuestions(root) {
@@ -60,21 +94,25 @@
     for (const el of root.querySelectorAll("input, select, textarea")) {
       if (!visible(el) || el.disabled || el.type === "hidden" || el.type === "submit" || el.type === "button" || el.type === "search") continue;
       if (el.type === "radio" || el.type === "checkbox") {
-        const group = el.closest("fieldset") || el.parentElement?.parentElement;
+        const group = el.closest("fieldset, [role='radiogroup'], [role='group']") || groupOf(el);
         if (!group || seenGroups.has(group)) continue;
         seenGroups.add(group);
         const inputs = [...group.querySelectorAll(`input[type="${el.type}"]`)];
-        const options = inputs.map((i) => clean(labelFor(i, root)));
-        const legend = clean(text(group.querySelector("legend, .fb-dash-form-element__label")) || labelFor(el, root));
+        const options = inputs.map((i) => optionLabel(i, group, root));
+        // New LinkedIn forms put the question in every radio's aria-label (or in the text just above the group).
+        const arias = [...new Set(inputs.map((i) => (i.getAttribute("aria-label") || "").trim()).filter(Boolean))];
+        const legend = clean((arias.length === 1 && arias[0]) || text(group.querySelector("legend, [id$='-title'], .fb-dash-form-element__label")) ||
+          text(group.previousElementSibling) || questionText(group, inputs, root) || labelFor(el, root));
         if (el.type === "checkbox" && inputs.length === 1) continue; // single consent boxes are left to you
-        qs.push({ id: `q${n++}`, label: legend, type: el.type, options, required: !!group.querySelector("[required], [aria-required='true']"), el: group, inputs });
+        if (options.some((o) => /\.(docx?|pdf)\b/i.test(o)) || /upload a resume/i.test(text(group.parentElement))) continue; // resume picker: yours to choose
+        qs.push({ id: `q${n++}`, label: legend, type: el.type, options, required: !!group.querySelector("[required], [aria-required='true']"), el: group, inputs, filled: inputs.some((i) => i.checked) });
         continue;
       }
       if (el.type === "file") { qs.push({ id: `q${n++}`, label: "resume upload", type: "file", el }); continue; }
       const label = clean(labelFor(el, root));
       const options = el.tagName === "SELECT" ? [...el.options].map((o) => o.text.trim()).filter(Boolean) : undefined;
       const type = el.tagName === "SELECT" ? "select" : el.tagName === "TEXTAREA" ? "textarea" : el.type === "number" || /numeric/.test(el.id) ? "number" : "text";
-      qs.push({ id: `q${n++}`, label, type, options, required: el.required || el.getAttribute("aria-required") === "true", el, filled: el.tagName === "SELECT" ? el.selectedIndex > 0 : !!el.value });
+      qs.push({ id: `q${n++}`, label, type, options, required: el.required || el.getAttribute("aria-required") === "true", el, filled: el.tagName === "SELECT" ? !!el.value && !/select an option/i.test(el.selectedOptions[0]?.text || "") : !!el.value });
     }
     return qs;
   }
@@ -134,13 +172,13 @@
       for (const f of files) { if (await uploadResume(f)) { f.el.classList.add("jah-filled"); say("Attached your tailored resume for this job."); } }
       if (ask.length) {
         say(`Filling ${ask.length} question${ask.length > 1 ? "s" : ""}…`);
-        const r = await api("/api/helper/answers", { method: "POST", body: { linkedinId: state.jobId, jobText: text(document.querySelector(".jobs-description, .jobs-search__job-details")).slice(0, 3000),
+        const r = await api("/api/helper/answers", { method: "POST", body: { linkedinId: state.jobId, jobText: (pageJob().join(" at ") + "\n" + text(document.querySelector(".jobs-description, .jobs-search__job-details, #job-details, [data-testid='expandable-text-box']"))).slice(0, 3000),
           questions: ask.map(({ id, label, type, options, required }) => ({ id, label, type, options, required })) } });
         if (!r.ok) { say(`Couldn't get answers: ${r.error}`); return; }
         const byId = new Map(r.data.answers.map((a) => [a.id, a]));
         for (const q of ask) {
           const a = byId.get(q.id);
-          const box = q.el.closest?.("fieldset, [data-test-form-element], .fb-dash-form-element") || q.el;
+          const box = q.type === "radio" || q.type === "checkbox" ? q.el : (q.el.closest?.("fieldset, [data-test-form-element], .fb-dash-form-element, [data-testid]") || q.el);
           box.classList.remove("jah-filled", "jah-check");
           if (a?.value && apply(q, a.value)) { box.classList.add("jah-filled"); box.title = a.source === "saved" ? "From your saved answers" : `From your resume: ${a.note || ""}`; filled++; }
           else { box.classList.add("jah-check"); box.title = a?.note || "Answer this one yourself"; check++; }
@@ -156,14 +194,21 @@
     if (submit) { submit.classList.add("jah-submit"); say("Last page. Review your answers, then click Submit application yourself."); }
   }
 
+  /** Title and company of the open job; the tab title reads "Title | Company | LinkedIn". */
+  function pageJob() {
+    const parts = document.title.replace(/^\(\d+\)\s*/, "").split(" | ");
+    const title = text(document.querySelector(".job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title")) || (parts.length >= 3 ? parts[0] : "");
+    const company = text(document.querySelector(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name")) || (parts.length >= 3 ? parts[1] : "");
+    return [title, company];
+  }
+
   async function checkSent() {
     const id = state.jobId;
     if (!id || !state.sawDialog || state.applied.has(id)) return;
-    const done = [...document.querySelectorAll('[role="dialog"], .artdeco-toast-item, .jpac-modal-header, h2, h3')].some((el) => /your application was sent|application (was )?submitted/i.test(text(el)));
+    const done = deepAll('dialog, [role="dialog"], [role="alert"], .artdeco-toast-item, h2, h3').some((el) => /your application was sent|application (was )?submitted/i.test(text(el)));
     if (!done) return;
     state.applied.add(id);
-    const title = text(document.querySelector(".job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title, h1"));
-    const company = text(document.querySelector(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name"));
+    const [title, company] = pageJob();
     const r = await api("/api/helper/applied", { method: "POST", body: { linkedinId: id, title, company } });
     say(r.ok ? "Marked as applied in Job Autopilot. Click Next approved job when ready." : `Applied, but not recorded: ${r.error}`);
     loadInfo();
@@ -195,5 +240,6 @@
     checkSent();
   };
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(tick, 600); }).observe(document.body, { childList: true, subtree: true });
+  setInterval(tick, 2500); // shadow-root and dialog changes don't always reach the observer
   tick();
 })();

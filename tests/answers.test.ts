@@ -46,3 +46,13 @@ describe("application answers", () => {
     ]);
   });
 });
+
+describe("LinkedIn's new Easy Apply labels", () => {
+  it("answers how-did-you-hear and the long sponsorship question from saved answers", () => {
+    const s = { heardAbout: "LinkedIn", sponsorship: "No", workAuthorized: "Yes", linkedin: "https://linkedin.com/in/x" };
+    expect(savedAnswer({ id: "1", label: "How did you hear about us?", type: "select", options: ["Select an option", "AI tool – Claude", "LinkedIn", "Indeed"] }, s)).toBe("LinkedIn");
+    expect(savedAnswer({ id: "2", label: "LinkedIn Profile", type: "text" }, s)).toBe("https://linkedin.com/in/x");
+    expect(savedAnswer({ id: "3", label: "Are you authorized to lawfully work for Roku in the country to which you are applying?", type: "radio", options: ["Yes", "No"] }, s)).toBe("Yes");
+    expect(savedAnswer({ id: "4", label: "Do you now, or will you in the future, require employment visa sponsorship or support (e.g., H-1B) to work lawfully for Roku?", type: "radio", options: ["Yes", "No"] }, s)).toBe("No");
+  });
+});
