@@ -4,7 +4,7 @@ import { fetchGreenhouse } from "./sources/greenhouse";
 import { fetchLever } from "./sources/lever";
 import { fetchAshby } from "./sources/ashby";
 import { APIFY_ACTORS, careerPagesInput, mapCareerPageJob, linkedinJobsInput, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor } from "./sources/apify";
-import { applyRules, dedupe, titleReason } from "./filter";
+import { applyRules, dedupe, priority, titleReason } from "./filter";
 import { contactsAt, type Connection } from "./referrals";
 import { adjustedScore, gradeFor } from "./scorer";
 
@@ -146,8 +146,9 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
   const droppedCounts: Record<string, number> = {};
   for (const d of dropped) droppedCounts[d.reason] = (droppedCounts[d.reason] ?? 0) + 1;
 
-  // Score freshest first, and only up to the per-scan budget.
-  const queue = [...kept].sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? "")).slice(0, deps.maxScoresPerScan ?? 150);
+  // Score the most promising first (title match, place, freshness), up to the per-scan budget; the rest wait for the next scan.
+  const rank = new Map(kept.map((j) => [j.id, priority(j, deps.settings, now)]));
+  const queue = [...kept].sort((a, b) => rank.get(b.id)! - rank.get(a.id)! || (b.postedAt ?? "").localeCompare(a.postedAt ?? "")).slice(0, deps.maxScoresPerScan ?? 150);
   const errors: string[] = [];
   const scoredRaw = await pool(queue, deps.concurrency ?? 8, async (job) => {
     const [r, , error] = await timed(() => deps.scorer.score(job));

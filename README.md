@@ -28,7 +28,7 @@ Agents (`src/agents/`), each with tests in `tests/`:
 
 ## Setup (about 30 minutes, once)
 
-1. **Supabase.** Create a project. In SQL Editor, run `supabase/migrations/001_init.sql`, then `002_grants.sql` `003_confirmations.sql` and `004_all_jobs.sql`.
+1. **Supabase.** Create a project. In SQL Editor, run `supabase/migrations/001_init.sql`, then `002_grants.sql` `003_confirmations.sql`, `004_all_jobs.sql` and (after storing a GitHub token in Vault, see the file) `005_scan_schedule.sql`.
    Under Authentication > Providers, enable Google (step 2). Under Authentication > URL Configuration, set the Site URL to your Vercel URL.
 2. **Google sign-in.** In Google Cloud Console, create an OAuth client (Web application). Authorized redirect URI:
    `https://<your-supabase-project>.supabase.co/auth/v1/callback`. Paste the client ID and secret into Supabase's Google provider.

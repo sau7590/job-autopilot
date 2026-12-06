@@ -68,3 +68,12 @@ describe("remote wording in descriptions", () => {
     expect(remoteInText("We build remote sensing products in our Austin office.")).toBe(false);
   });
 });
+
+import { priority } from "@/agents/filter";
+describe("scoring order", () => {
+  it("puts a Dallas or remote FDE ahead of a generic AI role", () => {
+    const fde = job({ title: "AI Engineer – Forward Deployed Engineering (AI FDE)", location: "United States", remote: false, postedAt: "2026-05-13T00:00:00Z" });
+    const generic = job({ title: "Senior Data Science Manager", location: "Seattle, WA", remote: false });
+    expect(priority(fde, DEFAULT_SETTINGS, now)).toBeGreaterThan(priority(generic, DEFAULT_SETTINGS, now));
+  });
+});

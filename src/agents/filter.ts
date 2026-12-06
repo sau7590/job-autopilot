@@ -82,3 +82,23 @@ export function applyRules(jobs: Job[], s: SearchSettings, now = new Date()): Fi
   }
   return { kept, dropped };
 }
+
+/**
+ * Cheap ranking used to decide which jobs Claude scores first when there are more than the per-scan limit:
+ * exact target-title matches, Dallas-area or remote roles, and fresh postings go first.
+ */
+export function priority(job: Job, s: SearchSettings, now = new Date()): number {
+  const title = job.title.toLowerCase();
+  let p = 0;
+  if (s.tracks.some((t) => t.titles.some((x) => title.includes(x.toLowerCase())))) p += 4;
+  if (/forward deployed|\bfde\b/i.test(job.title)) p += 2;
+  if (/\b(ai|ml|machine learning|genai|generative|llm|agent)/i.test(job.title) && SENIOR.test(job.title)) p += 2;
+  const loc = job.location.toLowerCase();
+  if (s.locations.some((l) => loc.includes(l.toLowerCase()))) p += 2;
+  else if (job.remote || nationwide(job.location)) p += 1;
+  if (job.postedAt) {
+    const days = (now.getTime() - new Date(job.postedAt).getTime()) / 864e5;
+    if (days <= 3) p += 2; else if (days <= 14) p += 1;
+  }
+  return p;
+}
