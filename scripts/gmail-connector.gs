@@ -37,8 +37,10 @@ function syncJobMail() {
       muteHttpExceptions: true,
     });
     if (res.getResponseCode() !== 200) throw new Error('App returned ' + res.getResponseCode() + ': ' + res.getContentText());
+    Logger.log(res.getContentText());
   }
   props.setProperty('since', String(startedAt));
+  Logger.log('Sent ' + emails.length + ' emails');
 }
 
 function install() {
