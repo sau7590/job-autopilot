@@ -1,5 +1,5 @@
 import type { Job, WatchCompany } from "@/lib/types";
-import { getJson, looksRemote, type Fetcher } from "@/lib/http";
+import { getJson, looksRemote, remoteInText, type Fetcher } from "@/lib/http";
 
 interface AshbyJob {
   id: string;
@@ -36,7 +36,7 @@ export async function fetchAshby(company: WatchCompany, fetcher?: Fetcher): Prom
         title: j.title,
         company: company.name,
         location: locs.join("; "),
-        remote: j.isRemote === true || j.workplaceType === "Remote" || looksRemote(...locs),
+        remote: j.isRemote === true || j.workplaceType === "Remote" || looksRemote(...locs) || remoteInText(j.descriptionPlain),
         url: j.jobUrl,
         applyUrl: j.applyUrl ?? j.jobUrl,
         description: j.descriptionPlain ?? "",

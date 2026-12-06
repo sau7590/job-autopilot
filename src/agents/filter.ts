@@ -27,12 +27,36 @@ export interface FilterOutcome {
 const SENIOR = /\b(senior|sr\.?|staff|principal|lead|manager|director|head|architect|forward deployed|vp)\b/i;
 const TOO_JUNIOR = /\b(intern|internship|junior|jr\.?|entry level|new grad|graduate|apprentice)\b/i;
 
+/** Listings open to the whole country ("United States", "USCA", "Remote - US", "Central - United States"). */
+const NATIONWIDE = /^(remote\s*[-,:]?\s*)?(united states( of america)?|usa?|u\.s\.a?\.?|usca|us\s*&\s*canada|north america|americas|central\s*-\s*united states|anywhere in (the )?(us|united states))(\s*[-,(]\s*remote\)?)?$/i;
+export function nationwide(location: string): boolean {
+  return location.split(/[;|]/).some((part) => NATIONWIDE.test(part.trim()));
+}
+
+/** Sources that list only jobs that are open right now; their "posted" date is often months old even when the job was just reposted. */
+const LIVE_LISTINGS = new Set(["greenhouse", "lever", "ashby", "career_pages", "manual"]);
+
+const titleWordsOf = (s: SearchSettings) => new Set(s.tracks.flatMap((t) => t.titles).map((t) => t.toLowerCase())
+  .flatMap((t) => t.split(/\s+/)).filter((w) => w.length > 2 && !["and", "the", "of"].includes(w)));
+
+/** Why a job's title doesn't fit (too junior, not relevant, not senior), or null if it fits. Hiring posts skip this check. */
+export function titleReason(job: Job, s: SearchSettings, titleWords = titleWordsOf(s)): string | null {
+  if (job.source === "linkedin_posts") return null;
+  const title = job.title.toLowerCase();
+  if (TOO_JUNIOR.test(job.title)) return "too junior";
+  const aiMatch = /\b(ai|ml|machine learning|genai|generative|llm|data science|applied|forward deployed|agent)/i.test(job.title);
+  const wordHits = title.split(/\W+/).filter((w) => titleWords.has(w)).length;
+  const kwHit = s.includeKeywords.some((k) => title.includes(k.toLowerCase()));
+  if (!aiMatch && !kwHit && wordHits < 2) return "title not relevant";
+  if (!SENIOR.test(job.title) && !/forward deployed/i.test(job.title)) return "not senior";
+  return null;
+}
+
 /** Cheap rule-based filter that runs before any LLM call. */
 export function applyRules(jobs: Job[], s: SearchSettings, now = new Date()): FilterOutcome {
   const kept: Job[] = [];
   const dropped: FilterOutcome["dropped"] = [];
-  const titles = s.tracks.flatMap((t) => t.titles).map((t) => t.toLowerCase());
-  const titleWords = new Set(titles.flatMap((t) => t.split(/\s+/)).filter((w) => w.length > 2 && !["and", "the", "of"].includes(w)));
+  const titleWords = titleWordsOf(s);
   const blocked = s.blockedCompanies.map((c) => c.toLowerCase());
   const locs = s.locations.map((l) => l.toLowerCase());
 
@@ -41,18 +65,12 @@ export function applyRules(jobs: Job[], s: SearchSettings, now = new Date()): Fi
     const reason = (() => {
       if (blocked.some((b) => job.company.toLowerCase().includes(b))) return "blocked company";
       if (s.excludeTitleKeywords.some((k) => title.includes(k.toLowerCase()))) return "excluded title keyword";
-      if (job.source !== "linkedin_posts") {
-        if (TOO_JUNIOR.test(job.title)) return "too junior";
-        const aiMatch = /\b(ai|ml|machine learning|genai|generative|llm|data science|applied|forward deployed|agent)/i.test(job.title);
-        const wordHits = title.split(/\W+/).filter((w) => titleWords.has(w)).length;
-        const kwHit = s.includeKeywords.some((k) => title.includes(k.toLowerCase()));
-        if (!aiMatch && !kwHit && wordHits < 2) return "title not relevant";
-        if (!SENIOR.test(job.title) && !/forward deployed/i.test(job.title)) return "not senior";
-      }
+      const t = titleReason(job, s, titleWords);
+      if (t) return t;
       const locOk =
-        (s.allowRemote && job.remote) || locs.some((l) => job.location.toLowerCase().includes(l)) || job.location === "";
+        (s.allowRemote && (job.remote || nationwide(job.location))) || locs.some((l) => job.location.toLowerCase().includes(l)) || job.location === "";
       if (!locOk) return "location";
-      if (job.postedAt) {
+      if (job.postedAt && !LIVE_LISTINGS.has(job.source)) {
         const age = (now.getTime() - new Date(job.postedAt).getTime()) / 864e5;
         if (age > s.maxPostingAgeDays) return "too old";
       }

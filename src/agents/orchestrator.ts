@@ -4,7 +4,7 @@ import { fetchGreenhouse } from "./sources/greenhouse";
 import { fetchLever } from "./sources/lever";
 import { fetchAshby } from "./sources/ashby";
 import { APIFY_ACTORS, careerPagesInput, mapCareerPageJob, linkedinJobsInput, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor } from "./sources/apify";
-import { applyRules, dedupe } from "./filter";
+import { applyRules, dedupe, titleReason } from "./filter";
 import { contactsAt, type Connection } from "./referrals";
 import { adjustedScore, gradeFor } from "./scorer";
 
@@ -14,6 +14,8 @@ export interface SourceRunLog {
   target: string; // company slug or query description
   ok: boolean;
   count: number;
+  /** For a company feed: how many of its openings have a title that fits your roles (before place and date checks). */
+  relevant?: number;
   error?: string;
   ms: number;
 }
@@ -49,6 +51,8 @@ export interface ScanDeps {
   now?: Date;
   /** Jobs saved as "awaiting score" by earlier scans; they are scored before they expire from their source. */
   backlog?: Job[];
+  /** When LinkedIn job search last ran OK; it is skipped until linkedinJobsEveryHours have passed. */
+  lastLinkedinJobsAt?: string | null;
   /** Cap on LLM calls per scan (budget guard). */
   maxScoresPerScan?: number;
   concurrency?: number;
@@ -100,10 +104,13 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       logs.push({ source: "career_pages", target: `${domains.length} company career sites (new jobs only)`, ok: !error, count: mapped.length, error, ms });
       jobs.push(...mapped);
     }
-    if (s.sources.linkedin_jobs) {
-      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinJobs, linkedinJobsInput(s), token, fetcher));
+    const sinceLi = deps.lastLinkedinJobsAt ? ((deps.now ?? new Date()).getTime() - new Date(deps.lastLinkedinJobsAt).getTime()) / 36e5 : Infinity;
+    if (s.sources.linkedin_jobs && sinceLi < (s.linkedinJobsEveryHours || 24) - 0.5) {
+      logs.push({ source: "linkedin_jobs", target: `skipped: last ran ${sinceLi.toFixed(1)}h ago, runs every ${s.linkedinJobsEveryHours || 24}h`, ok: true, count: 0, ms: 0 });
+    } else if (s.sources.linkedin_jobs) {
+      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinJobs, linkedinJobsInput(s), token, fetcher, 1500));
       const mapped = (items ?? []).map(mapLinkedinJob).filter((j): j is Job => !!j);
-      logs.push({ source: "linkedin_jobs", target: "title x location searches, last 24h", ok: !error, count: mapped.length, error, ms });
+      logs.push({ source: "linkedin_jobs", target: `your titles in Dallas-Fort Worth, your other places and remote US, last ${(s.linkedinJobsEveryHours || 24) + 4}h`, ok: !error, count: mapped.length, error, ms });
       jobs.push(...mapped);
     }
     if (s.sources.linkedin_posts) {
@@ -125,6 +132,15 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
   const now = deps.now ?? new Date();
   const { jobs, logs } = await collect(deps);
   const unique = dedupe([...jobs, ...(deps.backlog ?? [])]);
+  // Per company feed, count openings whose title fits, so the portal can show "845 openings, 97 match your roles".
+  const relevantBy = new Map<string, number>();
+  for (const j of jobs) {
+    if (j.source !== "greenhouse" && j.source !== "lever" && j.source !== "ashby") continue;
+    if (titleReason(j, deps.settings)) continue;
+    const key = j.id.split(":").slice(0, 2).join(":");
+    relevantBy.set(key, (relevantBy.get(key) ?? 0) + 1);
+  }
+  for (const l of logs) if (l.ok && (l.source === "greenhouse" || l.source === "lever" || l.source === "ashby")) l.relevant = relevantBy.get(`${l.source}:${l.target}`) ?? 0;
   const fresh = unique.filter((j) => !deps.seenIds.has(j.id));
   const { kept, dropped } = applyRules(fresh, deps.settings, now);
   const droppedCounts: Record<string, number> = {};

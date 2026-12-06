@@ -61,20 +61,26 @@ export async function runActor(
 
 interface ApifyRun { id: string; status: string; defaultDatasetId: string }
 
-/** Builds LinkedIn job search inputs: one search per title x location (remote counts as a location). */
-export function linkedinJobsInput(settings: SearchSettings, perSearch = 50) {
+/** Dallas-Fort Worth suburbs: one metro search with a radius covers them all. */
+const DFW = /^(dallas|plano|irving|frisco|fort worth|richardson|addison|westlake|las colinas|arlington|carrollton|allen|mckinney|grapevine|southlake|coppell|denton)\b/i;
+
+/**
+ * LinkedIn job searches: every target title in the Dallas-Fort Worth area (50-mile radius), in any other place you listed,
+ * and as remote across the country. Looks back a few hours more than the gap between runs, so nothing falls between them.
+ */
+export function linkedinJobsInput(settings: SearchSettings, perSearch = 25) {
+  const lookbackSecs = Math.round(((settings.linkedinJobsEveryHours || 24) + 4) * 3600);
   const titles = [...new Set(settings.tracks.flatMap((t) => t.titles))];
-  const locations = [...settings.locations, ...(settings.allowRemote ? [settings.remoteCountry] : [])];
+  const places = new Set<string>();
+  for (const l of settings.locations) places.add(DFW.test(l.trim()) ? "Dallas-Fort Worth Metroplex" : l.trim());
   const urls: string[] = [];
+  const base = (title: string, loc: string) =>
+    `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(title)}&location=${encodeURIComponent(loc)}&f_TPR=r${lookbackSecs}`;
   for (const title of titles) {
-    for (const loc of locations) {
-      const remote = loc === settings.remoteCountry ? "&f_WT=2" : "";
-      urls.push(
-        `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(title)}&location=${encodeURIComponent(loc)}&f_TPR=r86400${remote}`,
-      );
-    }
+    for (const loc of places) urls.push(`${base(title, loc)}${loc === "Dallas-Fort Worth Metroplex" ? "&distance=50" : ""}`);
+    if (settings.allowRemote) urls.push(`${base(title, settings.remoteCountry)}&f_WT=2`);
   }
-  return { urls, scrapeCompany: false, count: perSearch };
+  return { urls, scrapeCompany: false, limitPerSource: perSearch };
 }
 
 export function mapLinkedinJob(item: Item): Job | null {

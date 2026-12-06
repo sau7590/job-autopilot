@@ -1,5 +1,5 @@
 import type { Job, WatchCompany } from "@/lib/types";
-import { getJson, looksRemote, type Fetcher } from "@/lib/http";
+import { getJson, looksRemote, remoteInText, type Fetcher } from "@/lib/http";
 
 interface LeverPosting {
   id: string;
@@ -28,7 +28,7 @@ export async function fetchLever(company: WatchCompany, fetcher?: Fetcher): Prom
       title: p.text,
       company: company.name,
       location,
-      remote: p.workplaceType === "remote" || looksRemote(location),
+      remote: p.workplaceType === "remote" || looksRemote(location) || remoteInText(p.descriptionPlain),
       url: p.hostedUrl,
       applyUrl: p.applyUrl ?? p.hostedUrl,
       description: [p.descriptionPlain, p.additionalPlain].filter(Boolean).join("\n"),

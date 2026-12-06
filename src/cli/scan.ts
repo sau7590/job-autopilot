@@ -44,9 +44,12 @@ async function main() {
       console.log(`::warning::skip ${u.userId}: no resume saved yet (upload one in Settings)`);
       continue;
     }
+    const { data: recent } = await db.from("scan_runs").select("started_at, source_logs").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(30);
+    const lastLinkedinJobsAt = (recent ?? []).find((r) => (r.source_logs ?? []).some((l: { source: string; ok: boolean; target: string }) =>
+      l.source === "linkedin_jobs" && l.ok && !l.target.startsWith("skipped")))?.started_at ?? null;
     const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
     const result = await runScan({
-      settings: u.settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, backlog: u.backlog, scorer,
+      settings: u.settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, backlog: u.backlog, lastLinkedinJobsAt: process.env.FORCE_SCAN ? null : lastLinkedinJobsAt, scorer,
       apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
     });
     await saveScan(db, u.userId, result, u.settings.scoreThreshold);

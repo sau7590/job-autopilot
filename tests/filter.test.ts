@@ -32,7 +32,7 @@ describe("dedupe and filter agent", () => {
       job({ title: "Machine Learning Intern" }),
       job({ title: "Account Executive" }),
       job({ title: "Lead AI Engineer", location: "Seattle, WA", remote: false }),
-      job({ title: "Director of AI", postedAt: "2026-10-01T00:00:00Z" }),
+      job({ title: "Director of AI", source: "linkedin_jobs", postedAt: "2026-10-01T00:00:00Z" }),
       job({ title: "AI Engineer" }),
       job({ title: "Director of AI", company: "Kroger" }),
       job({ title: "Staff AI Engineer", salaryMax: 90000 }),
@@ -42,8 +42,29 @@ describe("dedupe and filter agent", () => {
     ]);
   });
 
+  it("keeps old-dated live listings and nationwide roles (the missed Databricks AI FDE case)", () => {
+    const { kept } = applyRules([
+      job({ title: "AI Engineer – Forward Deployed Engineering (AI FDE)", location: "United States", remote: false, postedAt: "2026-05-13T12:00:00Z" }),
+      job({ title: "Staff Forward Deployed Engineer", location: "USCA", remote: false }),
+      job({ title: "Sr. Forward Deployed Engineer", location: "Central - United States", remote: false }),
+    ], DEFAULT_SETTINGS, now);
+    expect(kept).toHaveLength(3);
+    const { dropped } = applyRules([job({ title: "Sr. Forward Deployed Engineer", location: "London, United Kingdom", remote: false })], DEFAULT_SETTINGS, now);
+    expect(dropped[0].reason).toBe("location");
+  });
+
   it("lets hiring posts through title rules so Claude can judge them", () => {
     const { kept } = applyRules([job({ source: "linkedin_posts", title: "Hiring post by Priya", location: "" })], DEFAULT_SETTINGS, now);
     expect(kept).toHaveLength(1);
+  });
+});
+
+import { remoteInText } from "@/lib/http";
+describe("remote wording in descriptions", () => {
+  it("spots remote-friendly roles and ignores 'not remote'", () => {
+    expect(remoteInText("This team is the right fit for you... Open to remote locations.")).toBe(true);
+    expect(remoteInText("This role is fully remote within the US.")).toBe(true);
+    expect(remoteInText("This role is not remote. Fully remote work is not available.")).toBe(false);
+    expect(remoteInText("We build remote sensing products in our Austin office.")).toBe(false);
   });
 });

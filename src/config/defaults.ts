@@ -54,6 +54,7 @@ export const DEFAULT_SETTINGS: SearchSettings = {
   autoApproveThreshold: null,
   cadenceHours: 3,
   maxScoresPerScan: 150,
+  linkedinJobsEveryHours: 24,
   scanStartHour: 6,
   scanEndHour: 21,
   scanTimeZone: "America/Chicago",

@@ -1,5 +1,5 @@
 import type { Job, WatchCompany } from "@/lib/types";
-import { getJson, stripHtml, looksRemote, type Fetcher } from "@/lib/http";
+import { getJson, stripHtml, looksRemote, remoteInText, type Fetcher } from "@/lib/http";
 
 interface GhJob {
   id: number;
@@ -24,7 +24,7 @@ export async function fetchGreenhouse(company: WatchCompany, fetcher?: Fetcher):
       title: j.title,
       company: company.name,
       location,
-      remote: looksRemote(location, j.title),
+      remote: looksRemote(location, j.title) || remoteInText(stripHtml(j.content ?? "")),
       url: j.absolute_url,
       applyUrl: j.absolute_url,
       description: stripHtml(j.content ?? ""),

@@ -1,7 +1,7 @@
 "use client";
 import { windowLabel } from "@/lib/schedule";
 import { useEffect, useState } from "react";
-import { apiGet, apiUpload, supabase } from "@/lib/browser";
+import { api, apiGet, apiUpload, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { ListEditor } from "@/ui/ListEditor";
 import { DEFAULT_SETTINGS, DEFAULT_WATCHLIST } from "@/config/defaults";
@@ -11,6 +11,7 @@ import type { SearchSettings, SourceName } from "@/lib/types";
 type Profile = { user_id: string; settings: Partial<SearchSettings>; resumes: Record<string, string>; preferences: string; inbound_secret: string };
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const hourLabel = (h: number) => (h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h === 12 ? "12 PM" : `${h - 12} PM`);
+type Check = { ok: boolean; ats: string; slug: string; openings?: number; relevant?: number; examples?: string[]; error?: string; switchedFrom?: { ats: string; slug: string }; note?: string };
 type WL = { id: number; name: string; ats: string; slug: string; enabled: boolean; tracks: string[]; last_error?: string | null };
 const SOURCE_LABELS: Record<SourceName, string> = {
   greenhouse: "Greenhouse career pages (free feed)", lever: "Lever career pages (free feed)", ashby: "Ashby career pages (free feed)",
@@ -27,6 +28,8 @@ export default function Settings() {
   const [uploading, setUploading] = useState<string | null>(null);
   const wl = useData(() => supabase().from("watchlist").select("*").order("name"));
   const [newCo, setNewCo] = useState({ name: "", ats: "other", slug: "" });
+  const [checks, setChecks] = useState<Record<number, Check | "checking">>({});
+  const [checking, setChecking] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -84,6 +87,25 @@ export default function Settings() {
   const seedWatchlist = async () => {
     const { error } = await supabase().from("watchlist").upsert(DEFAULT_WATCHLIST.map((c) => ({ ...c, user_id: prof.user_id })), { onConflict: "user_id,ats,slug", ignoreDuplicates: true });
     setMsg(error ? `Watchlist not loaded: ${error.message}` : "Starter watchlist loaded.");
+    wl.reload();
+  };
+  const checkOne = async (id: number) => {
+    setChecks((c) => ({ ...c, [id]: "checking" }));
+    try { const r = await api<Check>("/api/check-company", { id }); setChecks((c) => ({ ...c, [id]: r })); return r; }
+    catch (e) { const r: Check = { ok: false, ats: "", slug: "", error: (e as Error).message.slice(0, 120) }; setChecks((c) => ({ ...c, [id]: r })); return r; }
+  };
+  /** Checks every company's job board, 4 at a time, and finds direct boards for website-only companies. */
+  const checkAll = async (rows: WL[]) => {
+    let done = 0, failed = 0, switched = 0;
+    const queue = [...rows];
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (let c = queue.shift(); c; c = queue.shift()) {
+        const r = await checkOne(c.id);
+        done++; if (!r.ok) failed++; if (r.switchedFrom) switched++;
+        setChecking(`Checked ${done} of ${rows.length}…`);
+      }
+    }));
+    setChecking(`Checked ${rows.length} companies: ${rows.length - failed} working, ${failed} failing${switched ? `, ${switched} switched from website to a direct job board` : ""}.`);
     wl.reload();
   };
   const updateCompany = async (id: number, patch: Partial<WL>) => {
@@ -152,6 +174,12 @@ export default function Settings() {
           </select>
         </div>
         <p className="muted small">Scans run {windowLabel(s)}. The last scan of the day starts in the 9 PM hour.</p>
+        <label>Run the LinkedIn job search every (hours)</label>
+        <select value={s.linkedinJobsEveryHours} onChange={(e) => up({ linkedinJobsEveryHours: Number(e.target.value) })}>{[6, 12, 24, 48].map((h) => <option key={h} value={h}>{h}</option>)}</select>
+        <p className="muted small">
+          Searches every job title in Dallas-Fort Worth (50 miles), your other places, and remote US. Apify charges per job returned (about $0.001 to $0.002 each),
+          so it runs less often than the free company job boards. Each run looks back a few hours more than this gap, so nothing is missed between runs.
+        </p>
         <label>LinkedIn post searches (public posts from anyone, plus your connections when Connections.csv is uploaded)</label>
         <ListEditor items={s.linkedinPostQueries} placeholder='Add a search, e.g. hiring "AI platform"' onChange={(linkedinPostQueries) => up({ linkedinPostQueries })} />
       </div>
@@ -214,7 +242,11 @@ export default function Settings() {
         Changes here save right away: edit a name or address in place, untick to pause a company, or remove it.
         {list.some((c) => c.last_error) && <> <span className="err">{list.filter((c) => c.last_error).length} had an error on the last scan</span>, shown in red below.</>}
       </p>
-      <details className="card" open={list.length < 30}>
+      <div className="card row">
+        <button className="primary" disabled={!!checking && checking.startsWith("Checked ") && checking.endsWith("…")} onClick={() => checkAll(list.filter((c) => c.enabled))}>Check every company now</button>
+        <span className="small muted">{checking ?? "Tests each job board, counts openings and how many fit your roles, and finds free direct job boards for companies we read from their website."}</span>
+      </div>
+      <details className="card" open={list.length < 30 || Object.keys(checks).length > 0}>
       <summary><strong>Show the list</strong> <span className="muted small">({list.filter((c) => c.enabled).length} on, {list.filter((c) => !c.enabled).length} paused)</span></summary>
       {list.length === 0 && <div className="card row"><span>Your watchlist is empty.</span><button className="primary" onClick={seedWatchlist}>Load the starter list of {DEFAULT_WATCHLIST.length} companies</button></div>}
       <div className="card row">
@@ -223,11 +255,15 @@ export default function Settings() {
           <option value="other">Website domain</option><option value="greenhouse">Greenhouse board</option><option value="lever">Lever board</option><option value="ashby">Ashby board</option>
         </select>
         <input placeholder="domain.com or board slug" value={newCo.slug} onChange={(e) => setNewCo({ ...newCo, slug: e.target.value })} style={{ flex: 2 }} />
-        <button className="primary" onClick={async () => { await supabase().from("watchlist").insert({ ...newCo, user_id: prof.user_id, tracks: ["fde", "ai_manager", "genai_architect"] }); setNewCo({ name: "", ats: "other", slug: "" }); wl.reload(); }}>Add</button>
+        <button className="primary" onClick={async () => {
+          const { data, error } = await supabase().from("watchlist").insert({ ...newCo, user_id: prof.user_id, tracks: ["fde", "ai_manager", "genai_architect"] }).select("id").single();
+          if (error) { setMsg(`Not added: ${error.message}`); return; }
+          setNewCo({ name: "", ats: "other", slug: "" }); await wl.reload(); if (data) await checkOne(data.id); wl.reload();
+        }}>Add and check</button>
       </div>
-      <table><thead><tr><th>On</th><th>Company</th><th>Where we read jobs</th><th>Tracks</th><th></th></tr></thead>
+      <table><thead><tr><th>On</th><th>Company</th><th>Where we read jobs</th><th>Check</th><th></th></tr></thead>
         <tbody>{list.map((c) => (
-          <tr key={c.id}>
+          <tr key={`${c.id}-${c.ats}-${c.slug}`}>
             <td><input type="checkbox" style={{ width: "auto" }} checked={c.enabled} onChange={async (e) => { await supabase().from("watchlist").update({ enabled: e.target.checked }).eq("id", c.id); wl.reload(); }} /></td>
             <td><input defaultValue={c.name} onBlur={(e) => e.target.value.trim() && e.target.value !== c.name && updateCompany(c.id, { name: e.target.value.trim() })} /></td>
             <td className="small"><div className="row list-item">
@@ -236,7 +272,7 @@ export default function Settings() {
               </select>
               <input defaultValue={c.slug} onBlur={(e) => e.target.value.trim() && e.target.value !== c.slug && updateCompany(c.id, { slug: e.target.value.trim() })} />
             </div>{c.last_error && <div className="small" style={{ color: "var(--bad, #c0392b)" }} title={c.last_error}>Last scan failed: {String(c.last_error).slice(0, 80)}</div>}</td>
-            <td className="small muted">{c.tracks.join(", ")}</td>
+            <td className="small" style={{ minWidth: 190 }}><CheckCell check={checks[c.id]} company={c.name} onCheck={() => checkOne(c.id).then(() => wl.reload())} /></td>
             <td><button onClick={async () => { await supabase().from("watchlist").delete().eq("id", c.id); wl.reload(); }}>Remove</button></td>
           </tr>))}</tbody></table>
       </details>
@@ -245,5 +281,18 @@ export default function Settings() {
         <span className="muted small">{dirty ? "You have unsaved changes to roles, locations, scoring or resumes." : "All changes saved."}</span>
       </div>
     </>
+  );
+}
+
+function CheckCell({ check, company, onCheck }: { check: Check | "checking" | undefined; company: string; onCheck: () => void }) {
+  if (check === "checking") return <span className="muted">Checking…</span>;
+  if (!check) return <button className="link-inline" onClick={onCheck}>Check</button>;
+  if (!check.ok) return <><span className="err">✗ {check.error ?? "Not working"}</span><br /><button className="link-inline" onClick={onCheck}>Check again</button></>;
+  if (check.ats === "other") return <span className="muted" title={check.note}>Website: read through Apify (no direct board found)</span>;
+  return (
+    <span title={check.examples?.join("\n")}>
+      <span className="ok">✓ {check.openings} openings</span>, <a href={`/jobs?company=${encodeURIComponent(company)}&tab=all`}>{check.relevant} fit your roles</a>
+      {check.switchedFrom && <div className="muted">Switched from website to its {check.ats} board</div>}
+    </span>
   );
 }

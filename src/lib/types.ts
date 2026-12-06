@@ -67,6 +67,8 @@ export interface SearchSettings {
   linkedinPostQueries: string[];
   /** Most jobs Claude scores per scan; the rest wait for the next scan. */
   maxScoresPerScan: number;
+  /** LinkedIn job search costs per result, so it runs at most this often (hours) and looks back this far plus a little. */
+  linkedinJobsEveryHours: number;
   sources: Record<SourceName, boolean>;
   dailyApplyCap: number;
   monthlyBudgetUsd: number;

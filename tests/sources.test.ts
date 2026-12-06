@@ -44,11 +44,15 @@ describe("sourcing agents", () => {
     expect(mapLinkedinPost({ id: "p2", content: "Great conference this week", linkedinUrl: "u" })).toBeNull();
   });
 
-  it("builds one LinkedIn search per title and location, including remote", () => {
+  it("builds per title: one Dallas-Fort Worth metro search, other places, and remote US", () => {
     const input = linkedinJobsInput(DEFAULT_SETTINGS);
     const titles = new Set(DEFAULT_SETTINGS.tracks.flatMap((t) => t.titles)).size;
-    expect(input.urls).toHaveLength(titles * (DEFAULT_SETTINGS.locations.length + 1));
-    expect(input.urls.some((u) => u.includes("f_WT=2"))).toBe(true);
+    // DFW suburbs collapse into one metro search; "Texas" stays its own search.
+    expect(input.urls).toHaveLength(titles * 3);
+    expect(input.urls.filter((u) => u.includes("Dallas-Fort%20Worth") && u.includes("distance=50"))).toHaveLength(titles);
+    expect(input.urls.filter((u) => u.includes("f_WT=2"))).toHaveLength(titles);
+    expect(input.limitPerSource).toBe(25);
+    expect(input.urls[0]).toContain("f_TPR=r100800"); // 24h + 4h
   });
 });
 

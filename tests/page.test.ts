@@ -22,3 +22,12 @@ describe("add a job from a link", () => {
     expect(j.description).toContain("Head of AI");
   });
 });
+
+import { slugCandidates } from "@/lib/boards";
+describe("finding a company's job board", () => {
+  it("tries names from the website and the company name", () => {
+    expect(slugCandidates("Databricks", "databricks.com")).toEqual(["databricks"]);
+    expect(slugCandidates("Scale AI", "scale.com")).toEqual(["scale", "scaleai", "scale-ai"]);
+    expect(slugCandidates("Cursor (Anysphere)", "cursor.com")).toEqual(["cursor"]);
+  });
+});

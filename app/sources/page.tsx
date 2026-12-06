@@ -54,7 +54,8 @@ export default function Sources() {
       <div className="card hint">
         <strong>How to read the numbers.</strong> “Openings found” is every job a company has posted, in every department, so Databricks can show hundreds.
         Most of them are filtered out because the title, place or seniority doesn't fit your settings. The ones that fit are scored by Claude and appear in
-        <Link href="/jobs"> Jobs</Link>. Click a company to see all of its openings, including the filtered ones and why they were filtered.
+        <Link href="/jobs"> Jobs</Link>. “Titles fit your roles” counts the ones whose title matches what you search for, before place and seniority checks.
+        Click a company to see all of its openings, including the filtered ones and why. To test every company's job board, use “Check every company now” in Settings.
       </div>
 
       <h2>What happened to the jobs in the last scan</h2>
@@ -86,7 +87,7 @@ export default function Sources() {
 
       <h2>Every company and search in the last scan</h2>
       <table>
-        <thead><tr><th>Company or search</th><th>Source</th><th>Openings found</th><th>In your Jobs list</th><th>Awaiting score</th><th>Filtered out</th><th>Time</th></tr></thead>
+        <thead><tr><th>Company or search</th><th>Source</th><th>Openings found</th><th>Titles fit your roles</th><th>In your Jobs list</th><th>Awaiting score</th><th>Filtered out</th><th>Time</th></tr></thead>
         <tbody>{shownTargets.map((l) => {
           const name = names.get(`${l.source}:${l.target}`);
           const c = name ? perCompany.get(name.toLowerCase()) : undefined;
@@ -96,6 +97,7 @@ export default function Sources() {
               <td>{name ? <Link href={`/jobs?company=${encodeURIComponent(name)}&tab=all`}>{name}</Link> : l.target}{!l.ok && <div className="err small">failed</div>}</td>
               <td className="small">{SOURCE_LABEL[l.source] ?? l.source}</td>
               <td>{l.count.toLocaleString()}</td>
+              <td>{l.relevant ?? <span className="muted">–</span>}</td>
               <td>{name ? link("all", c?.list) : <span className="muted small">mixed companies</span>}</td>
               <td>{name ? link("pending", c?.pending) : ""}</td>
               <td>{name ? link("filtered", c?.filtered) : ""}</td>
