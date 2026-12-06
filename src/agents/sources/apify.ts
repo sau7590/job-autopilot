@@ -42,6 +42,7 @@ export async function runActor(
   fetcher: Fetcher = fetch,
   timeoutSecs = 240,
   pollMs = 10_000,
+  onCost?: (usd: number, items: number) => void,
 ): Promise<Item[]> {
   const auth = { authorization: `Bearer ${token}` };
   const start = await fetcher(`https://api.apify.com/v2/acts/${actor}/runs?timeout=${timeoutSecs}`, {
@@ -64,10 +65,13 @@ export async function runActor(
   if (run.status === "FAILED" || run.status === "ABORTED") throw new Error(`Apify ${actor} run ${run.status.toLowerCase()}`);
   const items = await fetcher(`https://api.apify.com/v2/datasets/${run.defaultDatasetId}/items?clean=true&format=json`, { headers: auth });
   if (!items.ok) throw new Error(`Apify ${actor} results failed: ${items.status}`);
-  return (await items.json()) as Item[];
+  const out = (await items.json()) as Item[];
+  // Apify reports what the run cost; if it doesn't, estimate at the LinkedIn jobs price ($0.002 per result).
+  onCost?.(typeof run.usageTotalUsd === "number" ? run.usageTotalUsd : out.length * 0.002, out.length);
+  return out;
 }
 
-interface ApifyRun { id: string; status: string; defaultDatasetId: string }
+interface ApifyRun { id: string; status: string; defaultDatasetId: string; usageTotalUsd?: number }
 
 /** Dallas-Fort Worth suburbs: one metro search with a radius covers them all. */
 const DFW = /^(dallas|plano|irving|frisco|fort worth|richardson|addison|westlake|las colinas|arlington|carrollton|allen|mckinney|grapevine|southlake|coppell|denton)\b/i;
@@ -76,7 +80,7 @@ const DFW = /^(dallas|plano|irving|frisco|fort worth|richardson|addison|westlake
  * LinkedIn job searches: every target title in the Dallas-Fort Worth area (50-mile radius), in any other place you listed,
  * and as remote across the country. Looks back a few hours more than the gap between runs, so nothing falls between them.
  */
-export function linkedinJobsInput(settings: SearchSettings, perSearch = 25) {
+export function linkedinJobsInput(settings: SearchSettings, maxResults = settings.linkedinJobsMaxResults || 150) {
   const lookbackSecs = Math.round(((settings.linkedinJobsEveryHours || 24) + 4) * 3600);
   const titles = [...new Set(settings.tracks.flatMap((t) => t.titles))];
   const places = new Set<string>();
@@ -88,6 +92,8 @@ export function linkedinJobsInput(settings: SearchSettings, perSearch = 25) {
     for (const loc of places) urls.push(`${base(title, loc)}${loc === "Dallas-Fort Worth Metroplex" ? "&distance=50" : ""}`);
     if (settings.allowRemote) urls.push(`${base(title, settings.remoteCountry)}&f_WT=2`);
   }
+  // Split the result cap across the searches, so one run costs at most about maxResults x $0.002.
+  const perSearch = Math.max(1, Math.min(25, Math.floor(maxResults / Math.max(1, urls.length))));
   return { urls, scrapeCompany: false, limitPerSource: perSearch };
 }
 

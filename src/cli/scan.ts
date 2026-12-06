@@ -49,9 +49,12 @@ async function main() {
     const { data: recent } = await db.from("scan_runs").select("started_at, source_logs").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(30);
     const lastLinkedinJobsAt = (recent ?? []).find((r) => (r.source_logs ?? []).some((l: { source: string; ok: boolean; target: string }) =>
       l.source === "linkedin_jobs" && l.ok && !l.target.startsWith("skipped")))?.started_at ?? null;
+    const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
+    const { data: monthRuns } = await db.from("scan_runs").select("apify_cost_usd").eq("user_id", u.userId).gte("started_at", monthStart.toISOString());
+    const apifySpentThisMonthUsd = (monthRuns ?? []).reduce((a, r) => a + Number(r.apify_cost_usd ?? 0), 0);
     const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
     const result = await runScan({
-      settings: u.settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, backlog: u.backlog, lastLinkedinJobsAt: process.env.FORCE_SCAN ? null : lastLinkedinJobsAt, scorer,
+      settings: u.settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, backlog: u.backlog, lastLinkedinJobsAt: process.env.FORCE_SCAN ? null : lastLinkedinJobsAt, apifySpentThisMonthUsd, scorer,
       apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
     });
     await saveScan(db, u.userId, result, u.settings.scoreThreshold);

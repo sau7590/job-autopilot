@@ -35,6 +35,8 @@ export interface ScanResult {
   /** Jobs sent to Claude, and the errors seen when scoring failed (first few, de-duplicated). */
   scoreAttempts: number;
   scoreErrors: { count: number; samples: string[] };
+  /** What Apify charged (or about what it charged) in this scan. */
+  apifyCostUsd: number;
   /** Passed the filters but not scored yet (over the per-scan cap, or scoring failed). Kept so the next scan scores them. */
   pending: Job[];
   /** Found but filtered out, with the reason, so the portal can show everything that was looked at. */
@@ -55,6 +57,8 @@ export interface ScanDeps {
   backlog?: Job[];
   /** When LinkedIn job search last ran OK; it is skipped until linkedinJobsEveryHours have passed. */
   lastLinkedinJobsAt?: string | null;
+  /** Apify spend so far this calendar month, checked against settings.apifyMonthlyBudgetUsd. */
+  apifySpentThisMonthUsd?: number;
   /** Cap on LLM calls per scan (budget guard). */
   maxScoresPerScan?: number;
   concurrency?: number;
@@ -85,7 +89,7 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
 
 const ATS_SOURCES = new Set<string>(["greenhouse", "lever", "ashby", "workday", "smartrecruiters"]);
 
-export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: SourceRunLog[] }> {
+export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: SourceRunLog[]; apifyCostUsd: number }> {
   const { settings: s, fetcher } = deps;
   const logs: SourceRunLog[] = [];
   const jobs: Job[] = [];
@@ -103,28 +107,40 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
     if (res) jobs.push(...res);
   });
 
-  if (deps.apifyToken) {
+  let apifyCost = 0;
+  const budget = s.apifyMonthlyBudgetUsd ?? 10;
+  if (deps.apifyToken && budget > 0) {
     const token = deps.apifyToken;
+    const spentBefore = deps.apifySpentThisMonthUsd ?? 0;
+    const overBudget = () => spentBefore + apifyCost >= budget;
+    const skipBudget = (source: SourceName) =>
+      logs.push({ source, target: `skipped: Apify budget for this month reached ($${(spentBefore + apifyCost).toFixed(2)} of $${budget})`, ok: true, count: 0, ms: 0 });
     // Once Apify says it is out of credit, don't start (or pay for) any more runs this scan.
     let outOfCredit: Error | null = null;
     const runActor: typeof runApifyActor = async (...args) => {
       if (outOfCredit) throw outOfCredit;
-      try { return await runApifyActor(...args); } catch (e) { if (e instanceof ApifyCreditError) outOfCredit = e; throw e; }
+      const [actor, input, tok, f, timeout, poll] = args;
+      try { return await runApifyActor(actor, input, tok, f, timeout, poll, (usd) => { apifyCost += usd; }); }
+      catch (e) { if (e instanceof ApifyCreditError) outOfCredit = e; throw e; }
     };
-    const domains = deps.watchlist.filter((c) => c.ats === "other").map((c) => c.slug);
-    if (s.sources.career_pages && domains.length) {
-      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.careerPages, careerPagesInput(domains, s), token, fetcher, 600));
-      const mapped = (items ?? []).map(mapCareerPageJob).filter((j): j is Job => !!j);
-      logs.push({ source: "career_pages", target: `${domains.length} company career sites (new jobs only)`, ok: !error, count: mapped.length, error, ms });
-      jobs.push(...mapped);
-    }
+    // LinkedIn job search goes first: it is the cheapest per useful job, so it gets the budget before the others.
     const sinceLi = deps.lastLinkedinJobsAt ? ((deps.now ?? new Date()).getTime() - new Date(deps.lastLinkedinJobsAt).getTime()) / 36e5 : Infinity;
     if (s.sources.linkedin_jobs && sinceLi < (s.linkedinJobsEveryHours || 24) - 0.5) {
       logs.push({ source: "linkedin_jobs", target: `skipped: last ran ${sinceLi.toFixed(1)}h ago, runs every ${s.linkedinJobsEveryHours || 24}h`, ok: true, count: 0, ms: 0 });
+    } else if (s.sources.linkedin_jobs && overBudget()) {
+      skipBudget("linkedin_jobs");
     } else if (s.sources.linkedin_jobs) {
       const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinJobs, linkedinJobsInput(s), token, fetcher, 1500));
       const mapped = (items ?? []).map(mapLinkedinJob).filter((j): j is Job => !!j);
-      logs.push({ source: "linkedin_jobs", target: `your titles in Dallas-Fort Worth, your other places and remote US, last ${(s.linkedinJobsEveryHours || 24) + 4}h`, ok: !error, count: mapped.length, error, ms });
+      logs.push({ source: "linkedin_jobs", target: `your titles in Dallas-Fort Worth, your other places and remote US, last ${(s.linkedinJobsEveryHours || 24) + 4}h (up to ${s.linkedinJobsMaxResults || 150} results)`, ok: !error, count: mapped.length, error, ms });
+      jobs.push(...mapped);
+    }
+    const domains = deps.watchlist.filter((c) => c.ats === "other").map((c) => c.slug);
+    if (s.sources.career_pages && domains.length && overBudget()) skipBudget("career_pages");
+    else if (s.sources.career_pages && domains.length) {
+      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.careerPages, careerPagesInput(domains, s), token, fetcher, 600));
+      const mapped = (items ?? []).map(mapCareerPageJob).filter((j): j is Job => !!j);
+      logs.push({ source: "career_pages", target: `${domains.length} company career sites (new jobs only)`, ok: !error, count: mapped.length, error, ms });
       jobs.push(...mapped);
     }
     if (s.sources.linkedin_posts) {
@@ -132,6 +148,7 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       const runs: [string, string[]][] = [["public hiring posts matching your searches, last 24h", []]];
       if (authors.length) runs.push([`hiring posts by ${authors.length} of your connections, last 24h`, authors]);
       for (const [target, who] of runs) {
+        if (overBudget()) { skipBudget("linkedin_posts"); break; }
         const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, who), token, fetcher));
         const mapped = (items ?? []).map(mapLinkedinPost).filter((j): j is Job => !!j);
         logs.push({ source: "linkedin_posts", target, ok: !error, count: mapped.length, error, ms });
@@ -139,12 +156,12 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       }
     }
   }
-  return { jobs, logs };
+  return { jobs, logs, apifyCostUsd: Math.round(apifyCost * 10000) / 10000 };
 }
 
 export async function runScan(deps: ScanDeps): Promise<ScanResult> {
   const now = deps.now ?? new Date();
-  const { jobs, logs } = await collect(deps);
+  const { jobs, logs, apifyCostUsd } = await collect(deps);
   const unique = dedupe([...jobs, ...(deps.backlog ?? [])]);
   const uniqueIds = new Set(unique.map((j) => j.id));
   // Waiting jobs (for example from alert emails) that turned out to be the same as a company job board posting.
@@ -202,5 +219,6 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
     scoreErrors: { count: errors.length, samples: [...new Set(errors.map((e) => e.slice(0, 300)))].slice(0, 5) },
     pending,
     filtered: [...dropped, ...duplicates],
+    apifyCostUsd,
   };
 }

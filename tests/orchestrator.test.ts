@@ -49,3 +49,18 @@ describe("orchestrator end to end (sample data, no network, no LLM)", () => {
     expect(r.scored.some((s) => s.jobId === "manual:old")).toBe(true);
   });
 });
+
+describe("Apify monthly budget", () => {
+  it("skips Apify runs once the month's budget is spent, without calling Apify", async () => {
+    let called = 0;
+    const fetcher = (async () => { called++; return new Response("{}", { status: 500 }); }) as unknown as typeof fetch;
+    const r = await runScan({
+      settings: { ...DEFAULT_SETTINGS, apifyMonthlyBudgetUsd: 10 }, watchlist: [], connections: [], seenIds: new Set<string>(),
+      scorer: { score: async () => { throw new Error("no jobs expected"); } }, fetcher, apifyToken: "t", apifySpentThisMonthUsd: 10.2,
+      now: new Date("2026-12-05T00:00:00Z"),
+    });
+    expect(called).toBe(0);
+    expect(r.logs.find((l) => l.source === "linkedin_jobs")?.target).toMatch(/budget for this month reached/);
+    expect(r.apifyCostUsd).toBe(0);
+  });
+});

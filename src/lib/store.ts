@@ -38,7 +38,7 @@ export async function loadUsers(db: SupabaseClient): Promise<UserContext[]> {
     ]);
     out.push({
       userId: p.user_id,
-      settings: { ...DEFAULT_SETTINGS, ...(p.settings ?? {}), sources: { ...DEFAULT_SETTINGS.sources, ...(p.settings?.sources ?? {}) } },
+      settings: withApifyBudget({ ...DEFAULT_SETTINGS, ...(p.settings ?? {}), sources: { ...DEFAULT_SETTINGS.sources, ...(p.settings?.sources ?? {}) } }, p.settings),
       resumes: p.resumes ?? {},
       preferences: p.preferences ?? "",
       watchlist: await healWatchlist(db, (wl.data ?? []) as (WatchCompany & { id: number })[]),
@@ -125,7 +125,16 @@ export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult
   const { error } = await db.from("scan_runs").insert({
     user_id: userId, started_at: r.startedAt, finished_at: new Date().toISOString(), fetched: r.fetched, after_dedupe: r.afterDedupe,
     new_jobs: r.newJobs, passed_rules: r.passedRules, scored: r.scored.length, auto_approved: r.autoApproved.length,
-    dropped: r.dropped, source_logs: r.logs,
+    dropped: r.dropped, source_logs: r.logs, apify_cost_usd: r.apifyCostUsd ?? 0,
   });
   if (error) throw error;
+}
+
+/**
+ * Settings saved before the Apify budget existed still have the costly Apify sources on (company websites, LinkedIn posts).
+ * Until the user saves Settings with a budget, keep only the small daily LinkedIn job search.
+ */
+export function withApifyBudget(merged: SearchSettings, saved: Partial<SearchSettings> | null | undefined): SearchSettings {
+  if (saved && typeof saved.apifyMonthlyBudgetUsd === "number") return merged;
+  return { ...merged, sources: { ...merged.sources, career_pages: false, linkedin_posts: false } };
 }

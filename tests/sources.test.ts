@@ -51,7 +51,9 @@ describe("sourcing agents", () => {
     expect(input.urls).toHaveLength(titles * 3);
     expect(input.urls.filter((u) => u.includes("Dallas-Fort%20Worth") && u.includes("distance=50"))).toHaveLength(titles);
     expect(input.urls.filter((u) => u.includes("f_WT=2"))).toHaveLength(titles);
-    expect(input.limitPerSource).toBe(25);
+    // 150 results split across the searches keeps one daily run near $0.30.
+    expect(input.limitPerSource).toBe(Math.max(1, Math.floor(150 / input.urls.length)));
+    expect(linkedinJobsInput(DEFAULT_SETTINGS, 100000).limitPerSource).toBe(25);
     expect(input.urls[0]).toContain("f_TPR=r100800"); // 24h + 4h
   });
 });

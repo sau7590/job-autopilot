@@ -181,6 +181,15 @@ export default function Settings() {
           Searches every job title in Dallas-Fort Worth (50 miles), your other places, and remote US. Apify charges per job returned (about $0.001 to $0.002 each),
           so it runs less often than the free company job boards. Each run looks back a few hours more than this gap, so nothing is missed between runs.
         </p>
+        <label>Most LinkedIn job results per run</label>
+        <input type="number" value={s.linkedinJobsMaxResults ?? 150} onChange={(e) => up({ linkedinJobsMaxResults: Number(e.target.value) })} />
+        <label>Apify budget per month, US dollars (0 turns Apify off)</label>
+        <input type="number" value={s.apifyMonthlyBudgetUsd ?? 10} onChange={(e) => up({ apifyMonthlyBudgetUsd: Number(e.target.value) })} />
+        <p className="muted small">
+          The LinkedIn job search runs first and gets the budget first. 150 results a day is about $0.30, or about $9 a month.
+          Company websites and LinkedIn posts cost more, so they are off by default; they run only while budget is left.
+          Once the month&apos;s budget is spent, Apify runs stop until the 1st, and the free job boards and job-alert emails keep working.
+        </p>
         <label>LinkedIn post searches (public posts from anyone, plus your connections when Connections.csv is uploaded)</label>
         <ListEditor items={s.linkedinPostQueries} placeholder='Add a search, e.g. hiring "AI platform"' onChange={(linkedinPostQueries) => up({ linkedinPostQueries })} />
       </div>

@@ -71,6 +71,10 @@ export interface SearchSettings {
   maxScoresPerScan: number;
   /** LinkedIn job search costs per result, so it runs at most this often (hours) and looks back this far plus a little. */
   linkedinJobsEveryHours: number;
+  /** Most LinkedIn job results one run may return (about $0.002 each). */
+  linkedinJobsMaxResults: number;
+  /** Apify spend cap per calendar month (USD). Apify runs stop for the month once reached; 0 turns Apify off. */
+  apifyMonthlyBudgetUsd: number;
   sources: Record<SourceName, boolean>;
   dailyApplyCap: number;
   monthlyBudgetUsd: number;
