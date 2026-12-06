@@ -1,3 +1,4 @@
+import { applyRules } from "@/agents/filter";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Job, SearchSettings, WatchCompany } from "@/lib/types";
 import type { Connection } from "@/agents/referrals";
@@ -137,4 +138,28 @@ export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult
 export function withApifyBudget(merged: SearchSettings, saved: Partial<SearchSettings> | null | undefined): SearchSettings {
   if (saved && typeof saved.apifyMonthlyBudgetUsd === "number") return merged;
   return { ...merged, sources: { ...merged.sources, career_pages: false, linkedin_posts: false } };
+}
+
+/**
+ * Saves jobs found outside a scan (alert emails, a captured search page): the ones that pass the user's filters wait
+ * to be scored (pending), the rest are kept as filtered. Returns how many passed.
+ */
+export async function saveFoundJobs(db: SupabaseClient, userId: string, jobs: Job[], unscoredNote: string): Promise<number> {
+  if (!jobs.length) return 0;
+  const { data: prof } = await db.from("profiles").select("settings").eq("user_id", userId).single();
+  const settings = { ...DEFAULT_SETTINGS, ...(prof?.settings ?? {}) } as SearchSettings;
+  const { kept, dropped } = applyRules(jobs, settings);
+  const now = new Date().toISOString();
+  const rows = [
+    ...kept.map((j) => ({ ...jobRow(userId, j), status: "pending", status_at: now })),
+    ...dropped.map(({ job, reason }) => ({ ...jobRow(userId, job), status: "filtered", status_at: now, filter_reason: reason })),
+  ];
+  const { error } = await db.from("jobs").upsert(rows, { onConflict: "user_id,id", ignoreDuplicates: true });
+  if (error) {
+    // Before migration 004 there is no pending/filtered status: show the matching jobs unscored in To review instead.
+    const fallback = kept.map((j) => ({ ...jobRow(userId, j), status: "new", status_at: now, summary: unscoredNote }));
+    const r = await db.from("jobs").upsert(fallback, { onConflict: "user_id,id", ignoreDuplicates: true });
+    if (r.error) throw new Error(r.error.message);
+  }
+  return kept.length;
 }

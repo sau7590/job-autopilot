@@ -1,3 +1,4 @@
+import { saveFoundJobs } from "@/lib/store";
 import { timingSafeEqual } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import { makeClaude } from "@/lib/claude";
@@ -119,22 +120,5 @@ async function recordConfirmation(db: Db, userId: string, e: IncomingEmail, c: I
  * the rest are kept as filtered with the reason. Jobs already in your list are left as they are.
  */
 async function saveAlertJobs(db: Db, userId: string, emails: IncomingEmail[]): Promise<number> {
-  const { data: prof } = await db.from("profiles").select("settings").eq("user_id", userId).single();
-  const settings = { ...DEFAULT_SETTINGS, ...(prof?.settings ?? {}) };
-  const jobs = emails.flatMap((e) => jobsFromAlert(e));
-  if (!jobs.length) return 0;
-  const { kept, dropped } = applyRules(jobs, settings);
-  const now = new Date().toISOString();
-  const rows = [
-    ...kept.map((j) => ({ ...jobRow(userId, j), status: "pending", status_at: now })),
-    ...dropped.map(({ job, reason }) => ({ ...jobRow(userId, job), status: "filtered", status_at: now, filter_reason: reason })),
-  ];
-  const { error } = await db.from("jobs").upsert(rows, { onConflict: "user_id,id", ignoreDuplicates: true });
-  if (error) {
-    // Before migration 004 there is no pending/filtered status: show the matching jobs unscored in To review instead.
-    const fallback = kept.map((j) => ({ ...jobRow(userId, j), status: "new", status_at: now, summary: "From a job alert email. Not scored yet." }));
-    const r = await db.from("jobs").upsert(fallback, { onConflict: "user_id,id", ignoreDuplicates: true });
-    if (r.error) throw new Error(r.error.message);
-  }
-  return kept.length;
+  return saveFoundJobs(db, userId, emails.flatMap((e) => jobsFromAlert(e)), "From a job alert email. Not scored yet.");
 }
