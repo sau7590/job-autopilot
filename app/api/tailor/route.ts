@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { makeClaude } from "@/lib/claude";
 import { tailor } from "@/agents/tailor";
 import { requireUser } from "@/lib/auth";
 import { serviceClient } from "@/lib/store";
@@ -20,7 +20,7 @@ export async function POST(req: Request) {
     const track = (profile.settings?.tracks ?? []).find((t: { id: string }) => t.id === job.track);
     const resume = profile.resumes?.[track?.resumeKey ?? job.track] ?? Object.values(profile.resumes ?? {})[0] ?? "";
     const j: Job = { id: job.id, source: job.source, sourceId: job.id, title: job.title, company: job.company, location: job.location, remote: job.remote, url: job.url, description: job.description ?? "" };
-    const tailored = await tailor(new Anthropic(), j, String(resume), profile.preferences ?? "");
+    const tailored = await tailor(makeClaude(), j, String(resume), profile.preferences ?? "");
     await db.from("jobs").update({ status: "approved", status_at: new Date().toISOString(), tailored }).eq("user_id", userId).eq("id", jobId);
     return Response.json({ tailored });
   } catch (e) {

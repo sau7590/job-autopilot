@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { Job, ScoreResult, Track } from "@/lib/types";
-import { fallbackParams } from "@/lib/claude";
+import { fallbackParams, makeClaude } from "@/lib/claude";
 
 export const ScoreSchema = z.object({
   score: z.number().describe("0 to 100"),
@@ -75,7 +75,7 @@ ${desc}
 export class Scorer {
   constructor(
     private ctx: ScorerContext,
-    private client: Anthropic = new Anthropic(),
+    private client: Anthropic = makeClaude(),
     private model = process.env.SCORER_MODEL || "claude-opus-5-5",
   ) {}
 

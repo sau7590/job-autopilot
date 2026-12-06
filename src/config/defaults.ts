@@ -80,23 +80,23 @@ const SEEDS: Seed[] = [
   ["Anthropic", "greenhouse", "anthropic", F], ["OpenAI", "ashby", "openai", F], ["Scale AI", "greenhouse", "scaleai", F],
   ["Databricks", "greenhouse", "databricks", ALL], ["Cohere", "ashby", "cohere", F], ["Sierra", "ashby", "sierra", F],
   ["Decagon", "ashby", "decagon", F], ["Harvey", "ashby", "harvey", F], ["Writer", "ashby", "writer", F],
-  ["Hebbia", "ashby", "hebbia", F], ["Glean", "greenhouse", "gleanwork", F], ["Palantir", "lever", "palantir", F],
-  ["Mistral AI", "lever", "mistral", F], ["Perplexity", "ashby", "perplexity", F], ["ElevenLabs", "ashby", "elevenlabs", F],
-  ["Cursor (Anysphere)", "ashby", "anysphere", F], ["Cognition", "ashby", "cognition", F], ["LangChain", "ashby", "langchain", F],
+  ["Hebbia", "other", "hebbia.com", F], ["Glean", "greenhouse", "gleanwork", F], ["Palantir", "lever", "palantir", F],
+  ["Mistral AI", "other", "mistral.ai", F], ["Perplexity", "ashby", "perplexity", F], ["ElevenLabs", "ashby", "elevenlabs", F],
+  ["Cursor (Anysphere)", "other", "cursor.com", F], ["Cognition", "ashby", "cognition", F], ["LangChain", "ashby", "langchain", F],
   ["Weights & Biases", "other", "wandb.ai", F], ["Hugging Face", "other", "huggingface.co", F], ["Together AI", "greenhouse", "togetherai", F],
-  ["Fireworks AI", "greenhouse", "fireworksai", F], ["Modal", "ashby", "modal", F], ["Baseten", "ashby", "baseten", F],
+  ["Fireworks AI", "other", "fireworks.ai", F], ["Modal", "ashby", "modal", F], ["Baseten", "ashby", "baseten", F],
   ["Replit", "ashby", "replit", F], ["Vercel", "greenhouse", "vercel", F], ["Notion", "ashby", "notion", F],
-  ["Ramp", "ashby", "ramp", F], ["Rippling", "other", "rippling.com", F], ["Retool", "ashby", "retool", F],
+  ["Ramp", "ashby", "ramp", F], ["Rippling", "other", "rippling.com", F], ["Retool", "other", "retool.com", F],
   ["Abridge", "ashby", "abridge", F], ["Ambience Healthcare", "ashby", "ambiencehealthcare", F], ["Hippocratic AI", "other", "hippocraticai.com", F],
-  ["Moveworks", "greenhouse", "moveworks", F], ["Typeface", "other", "typeface.ai", F], ["Cresta", "greenhouse", "cresta", F],
+  ["Moveworks", "other", "moveworks.com", F], ["Typeface", "other", "typeface.ai", F], ["Cresta", "greenhouse", "cresta", F],
   ["Observe.AI", "other", "observe.ai", F], ["Arize AI", "ashby", "arize", F], ["Pinecone", "ashby", "pinecone", F],
   ["Weaviate", "other", "weaviate.io", F], ["Snorkel AI", "greenhouse", "snorkelai", F], ["Labelbox", "other", "labelbox.com", F],
   ["Adept", "other", "adept.ai", F], ["Character.AI", "ashby", "character", F], ["Runway", "ashby", "runway", F],
   ["Contextual AI", "other", "contextual.ai", F], ["Galileo", "other", "rungalileo.io", F], ["Unstructured", "other", "unstructured.io", F],
-  ["Instabase", "greenhouse", "instabase", F], ["Eightfold AI", "other", "eightfold.ai", F], ["C3 AI", "other", "c3.ai", FA],
+  ["Instabase", "other", "instabase.com", F], ["Eightfold AI", "other", "eightfold.ai", F], ["C3 AI", "other", "c3.ai", FA],
   ["DataRobot", "other", "datarobot.com", FA], ["H2O.ai", "other", "h2o.ai", FA], ["Dataiku", "other", "dataiku.com", FA],
   ["Anduril", "greenhouse", "andurilindustries", F], ["Shield AI", "lever", "shieldai", F], ["Applied Intuition", "other", "appliedintuition.com", F],
-  ["Samsara", "greenhouse", "samsara", F], ["Brex", "greenhouse", "brex", F], ["Plaid", "lever", "plaid", F],
+  ["Samsara", "greenhouse", "samsara", F], ["Brex", "greenhouse", "brex", F], ["Plaid", "other", "plaid.com", F],
   // Data and cloud platforms (GenAI architect / FDE)
   ["Snowflake", "other", "snowflake.com", FA], ["Google Cloud", "other", "google.com", A], ["Amazon Web Services", "other", "amazon.jobs", A],
   ["Microsoft", "other", "microsoft.com", MA], ["NVIDIA", "other", "nvidia.com", FA], ["Salesforce", "other", "salesforce.com", MA],
@@ -184,3 +184,15 @@ export const DEFAULT_WATCHLIST: WatchCompany[] = [
     return m;
   }, new Map<string, WatchCompany>()).values(),
 ];
+
+/** Starter-list entries that turned out to be wrong (404 on the ATS feed), mapped to their replacement. Applied to saved watchlists at scan time. */
+export const WATCHLIST_FIXES: Record<string, { ats: WatchCompany["ats"]; slug: string }> = {
+  "ashby:hebbia": { ats: "other", slug: "hebbia.com" },
+  "lever:mistral": { ats: "other", slug: "mistral.ai" },
+  "ashby:anysphere": { ats: "other", slug: "cursor.com" },
+  "greenhouse:fireworksai": { ats: "other", slug: "fireworks.ai" },
+  "ashby:retool": { ats: "other", slug: "retool.com" },
+  "greenhouse:moveworks": { ats: "other", slug: "moveworks.com" },
+  "greenhouse:instabase": { ats: "other", slug: "instabase.com" },
+  "lever:plaid": { ats: "other", slug: "plaid.com" },
+};

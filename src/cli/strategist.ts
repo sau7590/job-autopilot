@@ -1,11 +1,11 @@
 /** Weekly Role Strategist run for every user (see .github/workflows/strategist.yml). */
-import Anthropic from "@anthropic-ai/sdk";
+import { makeClaude } from "@/lib/claude";
 import { buildStats, recommend } from "@/agents/strategist";
 import { loadUsers, serviceClient } from "@/lib/store";
 
 async function main() {
   const db = serviceClient();
-  const claude = new Anthropic();
+  const claude = makeClaude();
   for (const u of await loadUsers(db)) {
     const since = new Date(Date.now() - 30 * 864e5).toISOString();
     const [{ data: jobs }, { data: apps }] = await Promise.all([

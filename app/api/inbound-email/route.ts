@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
+import { makeClaude } from "@/lib/claude";
 import { classifyEmail, matchApplication, quickLabel, STAGE_FOR_LABEL, type IncomingEmail, type InboxResult } from "@/agents/inbox";
 import { serviceClient } from "@/lib/store";
 
@@ -30,7 +31,7 @@ export async function POST(req: Request) {
     const fresh = body.emails.slice(0, 25).filter((e) => e.id && !seen.has(e.id));
 
     let claude: Anthropic | null = null;
-    try { claude = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null; } catch { claude = null; }
+    try { claude = process.env.ANTHROPIC_API_KEY ? makeClaude() : null; } catch { claude = null; }
     const problems: string[] = [];
 
     // Label in parallel; if Claude fails, fall back to the rule-based label so mail is never lost.

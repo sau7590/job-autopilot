@@ -8,7 +8,7 @@ import { parseConnectionsCsv } from "@/agents/referrals";
 import type { SearchSettings, SourceName } from "@/lib/types";
 
 type Profile = { user_id: string; settings: Partial<SearchSettings>; resumes: Record<string, string>; preferences: string; inbound_secret: string };
-type WL = { id: number; name: string; ats: string; slug: string; enabled: boolean; tracks: string[] };
+type WL = { id: number; name: string; ats: string; slug: string; enabled: boolean; tracks: string[]; last_error?: string | null };
 const SOURCE_LABELS: Record<SourceName, string> = {
   greenhouse: "Greenhouse career pages (free feed)", lever: "Lever career pages (free feed)", ashby: "Ashby career pages (free feed)",
   career_pages: "Workday and other career sites (Apify)", linkedin_jobs: "LinkedIn job search, no login (Apify)",
@@ -212,7 +212,7 @@ export default function Settings() {
                 <option value="other">Website</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option>
               </select>
               <input defaultValue={c.slug} onBlur={(e) => e.target.value.trim() && e.target.value !== c.slug && updateCompany(c.id, { slug: e.target.value.trim() })} />
-            </div></td>
+            </div>{c.last_error && <div className="small" style={{ color: "var(--bad, #c0392b)" }} title={c.last_error}>Last scan failed: {String(c.last_error).slice(0, 80)}</div>}</td>
             <td className="small muted">{c.tracks.join(", ")}</td>
             <td><button onClick={async () => { await supabase().from("watchlist").delete().eq("id", c.id); wl.reload(); }}>Remove</button></td>
           </tr>))}</tbody></table>

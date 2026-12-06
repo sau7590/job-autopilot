@@ -40,3 +40,14 @@ describe("model options", () => {
     expect(fallbackParams("claude-sonnet-5-5")).toMatchObject({ fallbacks: "default" });
   });
 });
+
+import { makeClaude } from "@/lib/claude";
+describe("Claude client", () => {
+  it("adds the workspace header only when a workspace id is set", () => {
+    process.env.ANTHROPIC_API_KEY ??= "test";
+    const withWs = makeClaude({ ANTHROPIC_WORKSPACE_ID: "wrkspc_123" }) as unknown as { _options: { defaultHeaders?: Record<string, string> } };
+    expect(withWs._options.defaultHeaders).toEqual({ "anthropic-workspace-id": "wrkspc_123" });
+    const without = makeClaude({}) as unknown as { _options: { defaultHeaders?: Record<string, string> } };
+    expect(without._options.defaultHeaders).toBeUndefined();
+  });
+});

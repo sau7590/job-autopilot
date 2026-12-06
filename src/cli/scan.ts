@@ -5,7 +5,7 @@
  */
 import { runScan } from "@/agents/orchestrator";
 import { Scorer } from "@/agents/scorer";
-import { loadUsers, saveScan, serviceClient } from "@/lib/store";
+import { loadUsers, recordWatchlistHealth, saveScan, serviceClient } from "@/lib/store";
 
 function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
   console.log(`\n=== user ${userId} ===`);
@@ -45,6 +45,7 @@ async function main() {
       apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
     });
     await saveScan(db, u.userId, result, u.settings.scoreThreshold);
+    await recordWatchlistHealth(db, u.userId, result.logs).catch((e) => console.warn(`Watchlist health not saved: ${e.message}`));
     report(u.userId, result);
     if (result.scoreAttempts > 0 && result.scored.length === 0) failures.push(`user ${u.userId}: all ${result.scoreAttempts} Claude scoring calls failed`);
   }
