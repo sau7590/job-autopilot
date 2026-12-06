@@ -18,6 +18,7 @@ export function jobsFromCapture(p: CapturePayload): Job[] {
     if (!title || !company) continue;
     const key = linkedin ? `linkedin_jobs:${id}` : `manual:${id}`;
     const description = String(c.description ?? "").slice(0, 20000);
+    const easyApply = linkedin && (c.lines ?? []).some((l) => /^easy apply$/i.test(String(l).trim()));
     out.set(key, {
       id: key,
       source: linkedin ? "linkedin_jobs" : "manual",
@@ -27,6 +28,7 @@ export function jobsFromCapture(p: CapturePayload): Job[] {
       location,
       remote: /\bremote\b/i.test(location),
       url: linkedin ? `https://www.linkedin.com/jobs/view/${id}/` : c.url,
+      ...(easyApply ? { easyApply: true, ats: "linkedin" } : {}),
       description: description || `Saved from a job search page you had open (${title} at ${company}, ${location || "no location"}).`,
     });
   }

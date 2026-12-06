@@ -10,7 +10,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "scan": "tsx src/cli/scan.ts",
-    "strategist": "tsx src/cli/strategist.ts"
+    "strategist": "tsx src/cli/strategist.ts",
+    "pack:helper": "node scripts/pack-helper.mjs",
+    "prebuild": "node scripts/pack-helper.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

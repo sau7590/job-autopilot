@@ -1,0 +1,23 @@
+/** The answers the user saves once in Settings. Keys are stable; labels are what Settings shows. */
+export const ANSWER_FIELDS: { key: string; label: string; hint?: string; patterns: RegExp }[] = [
+  { key: "firstName", label: "First name", patterns: /^first name|given name/i },
+  { key: "lastName", label: "Last name", patterns: /^last name|surname|family name/i },
+  { key: "email", label: "Email", patterns: /e-?mail/i },
+  { key: "phoneCountry", label: "Phone country code", hint: "United States (+1)", patterns: /phone country|country code/i },
+  { key: "phone", label: "Mobile phone number", patterns: /phone|mobile/i },
+  { key: "city", label: "City you live in", hint: "Plano, Texas, United States", patterns: /^(city|location|current location|where are you (located|based))/i },
+  { key: "linkedin", label: "LinkedIn profile URL", patterns: /linkedin/i },
+  { key: "website", label: "Website or portfolio", patterns: /website|portfolio|github/i },
+  { key: "yearsExperience", label: "Total years of experience", hint: "12", patterns: /how many years.*(total|overall|professional|work) experience|total years of experience|years of (professional|work) experience/i },
+  { key: "workAuthorized", label: "Legally authorized to work in the US?", hint: "Yes", patterns: /(legally )?authori[sz]ed to work|eligible to work|right to work/i },
+  { key: "sponsorship", label: "Need visa sponsorship now or in the future?", hint: "No", patterns: /sponsor/i },
+  { key: "salary", label: "Desired salary (a number)", hint: "220000", patterns: /salary|compensation|pay expectation|desired pay/i },
+  { key: "noticePeriod", label: "Notice period / earliest start", hint: "2 weeks", patterns: /notice period|start date|when can you start|available to start/i },
+  { key: "relocate", label: "Willing to relocate?", hint: "No", patterns: /relocat/i },
+  { key: "onsite", label: "OK working on-site or hybrid in your area?", hint: "Yes", patterns: /on-?site|hybrid|commut|in[- ]office|office \d+ days/i },
+  { key: "degree", label: "Highest degree", hint: "Master's Degree", patterns: /highest (level of )?education|degree/i },
+  { key: "gender", label: "Gender (voluntary)", hint: "Decline to self-identify", patterns: /gender|sex\b/i },
+  { key: "ethnicity", label: "Race / ethnicity (voluntary)", hint: "Decline to self-identify", patterns: /race|ethnic|hispanic|latino/i },
+  { key: "veteran", label: "Veteran status (voluntary)", hint: "I am not a protected veteran", patterns: /veteran/i },
+  { key: "disability", label: "Disability (voluntary)", hint: "I do not wish to answer", patterns: /disabilit/i },
+];

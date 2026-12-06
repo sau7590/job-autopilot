@@ -71,6 +71,14 @@ export interface SearchSettings {
   maxScoresPerScan: number;
   /** LinkedIn job search costs per result, so it runs at most this often (hours) and looks back this far plus a little. */
   linkedinJobsEveryHours: number;
+  /** LinkedIn job search returns only Easy Apply jobs. */
+  linkedinEasyApplyOnly: boolean;
+  /** LinkedIn job search looks back this many hours (0 = the gap between runs plus 4 hours). */
+  linkedinPostedWithinHours: number;
+  /** Fixed answers the apply helper uses for application questions (phone, work authorization, salary...). */
+  applicationAnswers: Record<string, string>;
+  /** sha256 of the apply helper's key (the key itself is shown once and never stored). */
+  helperKeyHash?: string;
   /** Most LinkedIn job results one run may return (about $0.002 each). */
   linkedinJobsMaxResults: number;
   /** Apify spend cap per calendar month (USD). Apify runs stop for the month once reached; 0 turns Apify off. */

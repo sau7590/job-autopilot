@@ -74,3 +74,4 @@ tr.detail > td { background:var(--bg); padding:14px; }
 @media (max-width: 760px) { .detail-grid { grid-template-columns: 1fr; } table.jobs thead { display:none; } }
 .stat-link { text-decoration:none; color:inherit; } .stat-link .stat:hover { border-color:var(--accent); }
 a.button { text-decoration:none; }
+.grid2 { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 16px; }

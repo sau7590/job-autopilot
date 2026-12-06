@@ -8,7 +8,7 @@ describe("captured search page", () => {
       { id: "999", url: "https://www.linkedin.com/jobs/view/999/", lines: ["Only a title"] },
     ] });
     expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ id: "linkedin_jobs:4434848440", title: "Sr. Forward Deployed Engineer", company: "Databricks", location: "United States (Remote)", remote: true, description: "Build agents with customers." });
+    expect(jobs[0]).toMatchObject({ id: "linkedin_jobs:4434848440", title: "Sr. Forward Deployed Engineer", company: "Databricks", location: "United States (Remote)", remote: true, description: "Build agents with customers.", easyApply: true });
   });
   it("builds a javascript: bookmark that opens the app's capture page", () => {
     const b = bookmarkletSource("https://example.app/");

@@ -58,6 +58,7 @@ export default function Jobs() {
   const [track, setTrack] = useState("");
   const [source, setSource] = useState("");
   const [remoteOnly, setRemoteOnly] = useState(false);
+  const [easyOnly, setEasyOnly] = useState(false);
   const [days, setDays] = useState(0);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "score", dir: -1 });
   const [open, setOpen] = useState<string | null>(null);
@@ -94,7 +95,7 @@ export default function Jobs() {
       (tab === "all" ? !!company || j.status !== "filtered" : j.status === tab) &&
       (!needle || `${j.title} ${j.company} ${j.location ?? ""} ${j.summary ?? ""} ${(j.matched_skills ?? []).join(" ")}`.toLowerCase().includes(needle)) &&
       (minGrade === "F" || (j.grade ?? "F") <= minGrade) &&
-      (!track || j.track === track) && (!source || j.source === source) && (!remoteOnly || j.remote) &&
+      (!track || j.track === track) && (!source || j.source === source) && (!remoteOnly || j.remote) && (!easyOnly || j.easy_apply) &&
       (!cutoff || new Date(j.posted_at ?? j.first_seen_at).getTime() >= cutoff));
     const val = (j: J): string | number => {
       switch (sort.key) {
@@ -106,7 +107,7 @@ export default function Jobs() {
       }
     };
     return [...list].sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
-  }, [all, company, tab, q, minGrade, track, source, remoteOnly, days, sort]);
+  }, [all, company, tab, q, minGrade, track, source, remoteOnly, easyOnly, days, sort]);
 
   const shown = rows.slice(0, limit);
   const pickedJobs = all.filter((j) => picked.has(j.id));
@@ -212,6 +213,8 @@ export default function Jobs() {
           <option value={0}>Any date</option><option value={1}>Last 24 hours</option><option value={3}>Last 3 days</option><option value={7}>Last week</option>
         </select>
         <label className="check"><input type="checkbox" checked={remoteOnly} onChange={(e) => setRemoteOnly(e.target.checked)} /> Remote only</label>
+        <label className="check"><input type="checkbox" checked={easyOnly} onChange={(e) => setEasyOnly(e.target.checked)} /> Easy Apply only</label>
+        {tab === "approved" && <a className="btn" href="/helper#start" title="Opens your next approved LinkedIn job; the apply helper fills the form">Apply on LinkedIn with the helper</a>}
       </div>
 
       {picked.size > 0 && (

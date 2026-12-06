@@ -6,6 +6,7 @@ import { useData } from "@/ui/hooks";
 import { ListEditor } from "@/ui/ListEditor";
 import { DEFAULT_SETTINGS, DEFAULT_WATCHLIST } from "@/config/defaults";
 import { parseConnectionsCsv } from "@/agents/referrals";
+import { ANSWER_FIELDS } from "@/lib/answerFields";
 import type { SearchSettings, SourceName } from "@/lib/types";
 
 type Profile = { user_id: string; settings: Partial<SearchSettings>; resumes: Record<string, string>; preferences: string; inbound_secret: string };
@@ -27,6 +28,7 @@ export default function Settings() {
   const [prof, setProf] = useState<Profile | null>(null);
   const [msg, setMsg] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [helperKey, setHelperKey] = useState("");
   const [dirty, setDirty] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
   const wl = useData(() => supabase().from("watchlist").select("*").order("name"));
@@ -183,6 +185,11 @@ export default function Settings() {
           Searches every job title in Dallas-Fort Worth (50 miles), your other places, and remote US. Apify charges per job returned (about $0.001 to $0.002 each),
           so it runs less often than the free company job boards. Each run looks back a few hours more than this gap, so nothing is missed between runs.
         </p>
+        <label className="row"><input type="checkbox" checked={!!s.linkedinEasyApplyOnly} onChange={(e) => up({ linkedinEasyApplyOnly: e.target.checked })} /> LinkedIn search: Easy Apply jobs only</label>
+        <label>LinkedIn search: jobs posted within the last</label>
+        <select value={s.linkedinPostedWithinHours ?? 0} onChange={(e) => up({ linkedinPostedWithinHours: Number(e.target.value) })}>
+          {[[0, "time since the last run (+4 hours)"], [6, "6 hours"], [12, "12 hours"], [24, "24 hours"], [48, "2 days"], [72, "3 days"], [168, "week"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
         <label>Most LinkedIn job results per run</label>
         <input type="number" value={s.linkedinJobsMaxResults ?? 150} onChange={(e) => up({ linkedinJobsMaxResults: Number(e.target.value) })} />
         <label>Apify budget per month, US dollars (0 turns Apify off)</label>
@@ -239,6 +246,35 @@ export default function Settings() {
       <div className="card">
         <p className="small muted">On LinkedIn: Settings, Data privacy, Get a copy of your data, Connections. Upload the Connections.csv file here. No LinkedIn login is shared.</p>
         <input type="file" accept=".csv" onChange={(e) => e.target.files?.[0] && uploadConnections(e.target.files[0])} />
+      </div>
+
+      <h2>Applying on LinkedIn (apply helper)</h2>
+      <div className="card small">
+        <p>The apply helper is a small Chrome extension. On an Easy Apply form it fills every field from these saved answers and your resume, highlights what it could not answer, and stops before Submit.
+          <a href="/helper"> Install it and see how it works.</a></p>
+        <div className="grid2">
+          {ANSWER_FIELDS.map((f) => (
+            <div key={f.key}>
+              <label>{f.label}</label>
+              <input value={s.applicationAnswers?.[f.key] ?? ""} placeholder={f.hint ?? ""}
+                onChange={(e) => up({ applicationAnswers: { ...(s.applicationAnswers ?? {}), [f.key]: e.target.value } })} />
+            </div>
+          ))}
+        </div>
+        <p className="muted">Leave a voluntary question blank and the helper leaves it for you. Press Save settings at the bottom after editing.</p>
+        <label>Helper key</label>
+        <div className="row">
+          <button onClick={async () => {
+            if (s.helperKeyHash && !confirm("Make a new key? The helper stops working until you paste the new key into it.")) return;
+            try {
+              const r = await api<{ key: string; hash: string }>("/api/helper/key", {});
+              setS({ ...s, helperKeyHash: r.hash });
+              setHelperKey(r.key);
+            } catch (e) { setMsg(`Key not made: ${(e as Error).message}`); }
+          }}>{s.helperKeyHash ? "Make a new helper key" : "Make a helper key"}</button>
+          {helperKey && <input readOnly value={helperKey} onFocus={(e) => e.target.select()} style={{ flex: 1 }} />}
+        </div>
+        {helperKey && <p className="muted">Copy this into the helper&apos;s options now. It is shown only once.</p>}
       </div>
 
       <h2>Gmail connector</h2>

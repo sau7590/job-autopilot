@@ -1,0 +1,10 @@
+#jah-panel{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:300px;background:#fff;color:#111;border:1px solid #ccc;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);font:13px/1.4 system-ui,sans-serif;padding:10px 12px}
+#jah-panel h4{margin:0 0 6px;font-size:13px}
+#jah-panel button{margin:6px 6px 0 0;padding:5px 10px;border-radius:6px;border:1px solid #0a66c2;background:#0a66c2;color:#fff;cursor:pointer;font-size:12px}
+#jah-panel button.sec{background:#fff;color:#0a66c2}
+#jah-panel .muted{color:#666;font-size:12px}
+#jah-panel .warn{color:#b45309}
+#jah-panel .min{position:absolute;right:8px;top:4px;cursor:pointer;color:#666;border:0;background:none;padding:0;margin:0}
+.jah-filled{outline:2px solid #16a34a !important;outline-offset:1px}
+.jah-check{outline:2px solid #f59e0b !important;outline-offset:1px;background:#fffbeb !important}
+.jah-submit{outline:3px solid #f59e0b !important;outline-offset:3px}

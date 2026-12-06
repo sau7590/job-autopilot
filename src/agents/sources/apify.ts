@@ -81,13 +81,14 @@ const DFW = /^(dallas|plano|irving|frisco|fort worth|richardson|addison|westlake
  * and as remote across the country. Looks back a few hours more than the gap between runs, so nothing falls between them.
  */
 export function linkedinJobsInput(settings: SearchSettings, maxResults = settings.linkedinJobsMaxResults || 150) {
-  const lookbackSecs = Math.round(((settings.linkedinJobsEveryHours || 24) + 4) * 3600);
+  const lookbackSecs = Math.round((settings.linkedinPostedWithinHours || (settings.linkedinJobsEveryHours || 24) + 4) * 3600);
+  const easy = settings.linkedinEasyApplyOnly ? "&f_AL=true" : "";
   const titles = [...new Set(settings.tracks.flatMap((t) => t.titles))];
   const places = new Set<string>();
   for (const l of settings.locations) places.add(DFW.test(l.trim()) ? "Dallas-Fort Worth Metroplex" : l.trim());
   const urls: string[] = [];
   const base = (title: string, loc: string) =>
-    `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(title)}&location=${encodeURIComponent(loc)}&f_TPR=r${lookbackSecs}`;
+    `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(title)}&location=${encodeURIComponent(loc)}&f_TPR=r${lookbackSecs}${easy}`;
   for (const title of titles) {
     for (const loc of places) urls.push(`${base(title, loc)}${loc === "Dallas-Fort Worth Metroplex" ? "&distance=50" : ""}`);
     if (settings.allowRemote) urls.push(`${base(title, settings.remoteCountry)}&f_WT=2`);

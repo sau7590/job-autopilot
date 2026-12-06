@@ -1,0 +1,199 @@
+// Job Autopilot Apply Helper: fills LinkedIn Easy Apply forms from your saved answers and resume.
+// It never clicks Next, Review or Submit: you check each page and click those yourself.
+(() => {
+  if (window.__jah) return;
+  window.__jah = true;
+
+  const api = (path, opts = {}) => chrome.runtime.sendMessage({ type: "api", path, ...opts });
+  const state = { jobId: "", info: null, sawDialog: false, filledSteps: new WeakSet(), lastStepKey: "", applied: new Set(), busy: false, minimized: false };
+
+  // ---------- panel ----------
+  const panel = document.createElement("div");
+  panel.id = "jah-panel";
+  document.documentElement.appendChild(panel);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let status = "";
+  function render() {
+    if (state.minimized) { panel.innerHTML = `<button class="sec" id="jah-max">Apply Helper</button>`; panel.querySelector("#jah-max").onclick = () => { state.minimized = false; render(); }; return; }
+    const i = state.info;
+    const job = i?.job;
+    panel.innerHTML = `
+      <button class="min" id="jah-min" title="Minimize">–</button>
+      <h4>Job Autopilot Apply Helper</h4>
+      ${!state.jobId ? `<div class="muted">Open a job to start.</div>` :
+        job ? `<div><b>${esc(job.title)}</b> at ${esc(job.company)}</div><div class="muted">Score ${esc(job.score ?? "–")} ${esc(job.grade ?? "")} · ${esc(job.status)}${job.tailored ? " · tailored resume ready" : ""}</div>`
+            : `<div class="muted">This job isn't in your Jobs list yet. The helper can still fill it from your saved answers and resume.</div>`}
+      ${i ? `<div class="muted">Applied today: ${i.appliedToday} of ${i.dailyCap}${i.savedAnswers < 6 ? ` · <span class="warn">add your saved answers in Settings</span>` : ""}</div>` : ""}
+      ${i && i.appliedToday >= i.dailyCap ? `<div class="warn">You've reached your daily cap. You can change it in Settings.</div>` : ""}
+      <div id="jah-status" class="muted" style="margin-top:6px">${esc(status)}</div>
+      <div>
+        ${dialog() ? `<button id="jah-fill">Fill this page</button>` : ""}
+        <button class="sec" id="jah-next">Next approved job</button>
+      </div>`;
+    panel.querySelector("#jah-min").onclick = () => { state.minimized = true; render(); };
+    panel.querySelector("#jah-fill")?.addEventListener("click", () => fillStep(true));
+    panel.querySelector("#jah-next").onclick = nextJob;
+  }
+  const say = (s) => { status = s; const el = panel.querySelector("#jah-status"); if (el) el.textContent = s; };
+
+  // ---------- page helpers ----------
+  const currentJobId = () => (location.href.match(/\/jobs\/view\/(\d+)/) || location.href.match(/currentJobId=(\d+)/) || [])[1] || "";
+  const dialog = () => [...document.querySelectorAll('[role="dialog"], .jobs-easy-apply-modal')].find((d) => /apply to|easy apply|contact info|resume|additional questions|review your application|application/i.test(d.innerText || "") && d.querySelector("form, input, select, textarea, button"));
+  const text = (el) => (el?.innerText || el?.textContent || "").replace(/\s+/g, " ").trim();
+  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+
+  function labelFor(el, root) {
+    if (el.getAttribute("aria-label")) return el.getAttribute("aria-label");
+    if (el.id) { const l = root.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l && text(l)) return text(l); }
+    const lab = el.closest("label"); if (lab && text(lab)) return text(lab);
+    const group = el.closest("fieldset, [data-test-form-element], .fb-dash-form-element, .jobs-easy-apply-form-element, .artdeco-text-input--container");
+    const leg = group?.querySelector("legend, label, .fb-dash-form-element__label, span[aria-hidden='true']");
+    return text(leg) || el.getAttribute("placeholder") || el.name || "";
+  }
+  const clean = (s) => s.replace(/\s*Required\s*$/i, "").replace(/(.{8,}?)\s*\1/, "$1").trim();
+
+  /** Reads every question on the current form page. */
+  function readQuestions(root) {
+    const qs = [];
+    const seenGroups = new Set();
+    let n = 0;
+    for (const el of root.querySelectorAll("input, select, textarea")) {
+      if (!visible(el) || el.disabled || el.type === "hidden" || el.type === "submit" || el.type === "button" || el.type === "search") continue;
+      if (el.type === "radio" || el.type === "checkbox") {
+        const group = el.closest("fieldset") || el.parentElement?.parentElement;
+        if (!group || seenGroups.has(group)) continue;
+        seenGroups.add(group);
+        const inputs = [...group.querySelectorAll(`input[type="${el.type}"]`)];
+        const options = inputs.map((i) => clean(labelFor(i, root)));
+        const legend = clean(text(group.querySelector("legend, .fb-dash-form-element__label")) || labelFor(el, root));
+        if (el.type === "checkbox" && inputs.length === 1) continue; // single consent boxes are left to you
+        qs.push({ id: `q${n++}`, label: legend, type: el.type, options, required: !!group.querySelector("[required], [aria-required='true']"), el: group, inputs });
+        continue;
+      }
+      if (el.type === "file") { qs.push({ id: `q${n++}`, label: "resume upload", type: "file", el }); continue; }
+      const label = clean(labelFor(el, root));
+      const options = el.tagName === "SELECT" ? [...el.options].map((o) => o.text.trim()).filter(Boolean) : undefined;
+      const type = el.tagName === "SELECT" ? "select" : el.tagName === "TEXTAREA" ? "textarea" : el.type === "number" || /numeric/.test(el.id) ? "number" : "text";
+      qs.push({ id: `q${n++}`, label, type, options, required: el.required || el.getAttribute("aria-required") === "true", el, filled: el.tagName === "SELECT" ? el.selectedIndex > 0 : !!el.value });
+    }
+    return qs;
+  }
+
+  function setNative(el, value) {
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("blur", { bubbles: true }));
+  }
+
+  function apply(q, value) {
+    if (q.type === "radio" || q.type === "checkbox") {
+      const i = q.options.findIndex((o) => o.toLowerCase() === value.toLowerCase());
+      if (i < 0) return false;
+      const input = q.inputs[i];
+      if (!input.checked) input.click();
+      return true;
+    }
+    if (q.type === "select") {
+      const opt = [...q.el.options].find((o) => o.text.trim().toLowerCase() === value.toLowerCase());
+      if (!opt) return false;
+      setNative(q.el, opt.value);
+      return true;
+    }
+    setNative(q.el, value);
+    return true;
+  }
+
+  async function uploadResume(q) {
+    if (!state.info?.job?.tailored) return false;
+    const r = await api(`/api/resume/tailored?jobIds=${encodeURIComponent(state.info.job.id)}`, { binary: true });
+    if (!r.ok) return false;
+    const bytes = Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], r.name, { type: r.type }));
+    q.el.files = dt.files;
+    q.el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  }
+
+  /** Fills the visible form page once; "force" refills even if this page was filled before. */
+  async function fillStep(force = false) {
+    const d = dialog();
+    if (!d || state.busy) return;
+    const qs = readQuestions(d);
+    const stepKey = qs.map((q) => q.label).join("|");
+    if (!force && (stepKey === state.lastStepKey || !qs.length)) { markSubmit(d); return; }
+    state.lastStepKey = stepKey;
+    state.busy = true;
+    try {
+      const todo = qs.filter((q) => force || !q.filled);
+      let filled = 0, check = 0;
+      const files = todo.filter((q) => q.type === "file");
+      const ask = todo.filter((q) => q.type !== "file");
+      for (const f of files) { if (await uploadResume(f)) { f.el.classList.add("jah-filled"); say("Attached your tailored resume for this job."); } }
+      if (ask.length) {
+        say(`Filling ${ask.length} question${ask.length > 1 ? "s" : ""}…`);
+        const r = await api("/api/helper/answers", { method: "POST", body: { linkedinId: state.jobId, jobText: text(document.querySelector(".jobs-description, .jobs-search__job-details")).slice(0, 3000),
+          questions: ask.map(({ id, label, type, options, required }) => ({ id, label, type, options, required })) } });
+        if (!r.ok) { say(`Couldn't get answers: ${r.error}`); return; }
+        const byId = new Map(r.data.answers.map((a) => [a.id, a]));
+        for (const q of ask) {
+          const a = byId.get(q.id);
+          const box = q.el.closest?.("fieldset, [data-test-form-element], .fb-dash-form-element") || q.el;
+          box.classList.remove("jah-filled", "jah-check");
+          if (a?.value && apply(q, a.value)) { box.classList.add("jah-filled"); box.title = a.source === "saved" ? "From your saved answers" : `From your resume: ${a.note || ""}`; filled++; }
+          else { box.classList.add("jah-check"); box.title = a?.note || "Answer this one yourself"; check++; }
+        }
+      }
+      say(`Filled ${filled}. ${check ? `${check} highlighted in yellow need you. ` : ""}Check the page, then click Next yourself.`);
+      markSubmit(d);
+    } finally { state.busy = false; }
+  }
+
+  function markSubmit(d) {
+    const submit = [...d.querySelectorAll("button")].find((b) => /submit application/i.test(text(b)));
+    if (submit) { submit.classList.add("jah-submit"); say("Last page. Review your answers, then click Submit application yourself."); }
+  }
+
+  async function checkSent() {
+    const id = state.jobId;
+    if (!id || !state.sawDialog || state.applied.has(id)) return;
+    const done = [...document.querySelectorAll('[role="dialog"], .artdeco-toast-item, .jpac-modal-header, h2, h3')].some((el) => /your application was sent|application (was )?submitted/i.test(text(el)));
+    if (!done) return;
+    state.applied.add(id);
+    const title = text(document.querySelector(".job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title, h1"));
+    const company = text(document.querySelector(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name"));
+    const r = await api("/api/helper/applied", { method: "POST", body: { linkedinId: id, title, company } });
+    say(r.ok ? "Marked as applied in Job Autopilot. Click Next approved job when ready." : `Applied, but not recorded: ${r.error}`);
+    loadInfo();
+  }
+
+  async function nextJob() {
+    const r = await api(`/api/helper/next?skip=${encodeURIComponent([...state.applied].map((i) => `linkedin_jobs:${i}`).join(","))}`);
+    if (!r.ok) return say(r.error);
+    if (!r.data.next) return say("No approved LinkedIn jobs left. Approve more in Jobs.");
+    location.href = r.data.next.url;
+  }
+
+  async function loadInfo() {
+    if (!state.jobId) { state.info = null; render(); return; }
+    const r = await api(`/api/helper/job?linkedinId=${state.jobId}`);
+    state.info = r.ok ? r.data : null;
+    if (!r.ok) status = r.error;
+    render();
+  }
+
+  // ---------- watch the page ----------
+  let timer = 0;
+  const tick = () => {
+    const id = currentJobId();
+    if (id !== state.jobId) { state.jobId = id; state.lastStepKey = ""; state.sawDialog = false; status = ""; loadInfo(); }
+    const d = dialog();
+    if (!!d !== !!panel.querySelector("#jah-fill")) render();
+    if (d) { state.sawDialog = true; fillStep(false); }
+    checkSent();
+  };
+  new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(tick, 600); }).observe(document.body, { childList: true, subtree: true });
+  tick();
+})();

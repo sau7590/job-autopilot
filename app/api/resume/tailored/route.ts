@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import { requireUser } from "@/lib/auth";
+import { requireUserOrHelper as requireUser } from "@/lib/helper";
 import { serviceClient } from "@/lib/store";
 import { applyResumeEdits, tailoredFileName, type ResumeEdit } from "@/lib/docx";
 import { RESUME_TYPES } from "@/lib/resume";
