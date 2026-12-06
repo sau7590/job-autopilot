@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import { makeClaude } from "@/lib/claude";
-import { classifyEmail, matchApplication, quickLabel, STAGE_FOR_LABEL, type IncomingEmail, type InboxResult } from "@/agents/inbox";
+import { classifyEmail, companyFromSubject, matchApplication, matchJob, quickLabel, STAGE_FOR_LABEL, type IncomingEmail, type InboxResult } from "@/agents/inbox";
 import { serviceClient } from "@/lib/store";
 
 export const maxDuration = 60;
@@ -23,9 +23,10 @@ export async function POST(req: Request) {
 
     const userId = owner.user_id;
     const ids = body.emails.slice(0, 25).map((e) => e.id);
-    const [{ data: apps }, { data: existing }] = await Promise.all([
-      db.from("applications").select("id, company, title, stage").eq("user_id", userId),
+    const [{ data: apps }, { data: existing }, { data: openJobs }] = await Promise.all([
+      db.from("applications").select("id, job_id, company, title, stage, confirmed_at").eq("user_id", userId),
       db.from("emails").select("id").eq("user_id", userId).in("id", ids),
+      db.from("jobs").select("id, company, title, status").eq("user_id", userId).in("status", ["approved", "new", "snoozed"]).limit(2000),
     ]);
     const seen = new Set((existing ?? []).map((r) => r.id));
     const fresh = body.emails.slice(0, 25).filter((e) => e.id && !seen.has(e.id));
@@ -43,8 +44,16 @@ export async function POST(req: Request) {
     }));
 
     let stored = 0;
+    let confirmed = 0;
     for (const [e, c] of labeled) {
-      const app = c.label === "job_alert" || c.label === "other" ? undefined : matchApplication(c.company, apps ?? [], e.from);
+      if (c.label === "confirmation" && !c.company) c.company = companyFromSubject(e.subject ?? "");
+      let app = c.label === "job_alert" || c.label === "other" ? undefined : matchApplication(c.company, apps ?? [], e.from);
+      if (c.label === "confirmation") {
+        try {
+          app = await recordConfirmation(db, userId, e, c, app, openJobs ?? []);
+          if (app) { confirmed++; if (!apps?.some((a) => a.id === app!.id)) apps?.push(app); }
+        } catch (err) { problems.push(`Confirmation: ${errText(err)}`); }
+      }
       const { error } = await db.from("emails").insert({
         id: e.id, user_id: userId, thread_id: e.threadId ?? null, received_at: e.receivedAt ?? null, from_addr: e.from ?? "", subject: e.subject ?? "",
         snippet: (e.body ?? "").slice(0, 300), label: c.label, company_guess: c.company || null, application_id: app?.id ?? null,
@@ -59,9 +68,36 @@ export async function POST(req: Request) {
       }
     }
     if (problems.length) console.error("inbound-email problems", problems);
-    return Response.json({ ok: true, received: body.emails.length, stored, skippedAlreadySeen: seen.size, problems: [...new Set(problems)].slice(0, 5) });
+    return Response.json({ ok: true, received: body.emails.length, stored, confirmed, skippedAlreadySeen: seen.size, problems: [...new Set(problems)].slice(0, 5) });
   } catch (e) {
     console.error("inbound-email failed", e);
     return Response.json({ error: errText(e) }, { status: 500 });
   }
+}
+
+type AppRow = { id: number; job_id: string; company: string; title: string; stage: string; confirmed_at: string | null };
+type Db = ReturnType<typeof serviceClient>;
+
+/**
+ * A confirmation email is proof that an application went in. It marks the matching application confirmed;
+ * if there is none yet, it creates one, from the matching job when we have it, otherwise from the email itself.
+ */
+async function recordConfirmation(db: Db, userId: string, e: IncomingEmail, c: InboxResult, app: AppRow | undefined,
+  jobs: { id: string; company: string; title: string; status: string }[]): Promise<AppRow | undefined> {
+  const at = e.receivedAt || new Date().toISOString();
+  const proof = { confirmed_at: at, confirmation_subject: (e.subject ?? "").slice(0, 300), confirmation_email_id: e.id };
+  if (app) {
+    if (!app.confirmed_at) await db.from("applications").update(proof).eq("id", app.id).eq("user_id", userId);
+    return { ...app, confirmed_at: at };
+  }
+  if (!c.company) return undefined;
+  const job = matchJob(c.company, c.role, jobs);
+  const followUp = new Date(new Date(at).getTime() + 7 * 864e5).toISOString().slice(0, 10);
+  const { data, error } = await db.from("applications").insert({
+    user_id: userId, job_id: job?.id ?? `email:${e.id}`, company: job?.company ?? c.company, title: job?.title ?? (c.role || "Role from confirmation email"),
+    applied_at: at, method: "email_detected", next_step: "Follow up if no reply", follow_up_on: followUp, ...proof,
+  }).select("id, job_id, company, title, stage, confirmed_at").single();
+  if (error) throw new Error(error.message);
+  if (job) await db.from("jobs").update({ status: "applied", status_at: at }).eq("user_id", userId).eq("id", job.id);
+  return data as AppRow;
 }

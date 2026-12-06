@@ -10,7 +10,8 @@ export async function POST(req: Request) {
     const { data: job } = await db.from("jobs").select("id, company, title, track, tailored").eq("user_id", userId).eq("id", jobId).single();
     if (!job) return new Response("Not found", { status: 404 });
     const followUp = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
-    await db.from("applications").insert({ user_id: userId, job_id: job.id, company: job.company, title: job.title, method: method ?? "assisted",
+    const { data: existing } = await db.from("applications").select("id").eq("user_id", userId).eq("job_id", jobId).limit(1);
+    if (!existing?.length) await db.from("applications").insert({ user_id: userId, job_id: job.id, company: job.company, title: job.title, method: method ?? "assisted",
       resume_version: job.track, tailored: job.tailored, next_step: "Follow up if no reply", follow_up_on: followUp });
     await db.from("jobs").update({ status: "applied", status_at: new Date().toISOString() }).eq("user_id", userId).eq("id", jobId);
     return Response.json({ ok: true });

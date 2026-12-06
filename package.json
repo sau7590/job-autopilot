@@ -15,6 +15,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
     "@supabase/supabase-js": "^2.120.0",
+    "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
     "next": "^16.5.0",
     "react": "^19.3.1",

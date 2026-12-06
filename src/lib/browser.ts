@@ -38,3 +38,19 @@ export async function apiGet<T>(path: string): Promise<T> {
   if (!res.ok) throw new Error(await res.text());
   return res.json() as Promise<T>;
 }
+
+/** Downloads a file from an API route (with the user's token) and saves it in the browser. */
+export async function apiDownload(path: string, fallbackName: string): Promise<void> {
+  const res = await fetch(path, { headers: await authHeader() });
+  if (!res.ok) throw new Error(await res.text());
+  const cd = res.headers.get("content-disposition") ?? "";
+  const name = decodeURIComponent(cd.match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? cd.match(/filename="([^"]+)"/)?.[1] ?? fallbackName);
+  saveBlob(await res.blob(), name);
+}
+
+export function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}

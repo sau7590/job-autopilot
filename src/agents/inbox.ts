@@ -24,7 +24,7 @@ export interface IncomingEmail {
 /** Cheap rules first; Claude only for mail the rules can't place. */
 export function quickLabel(e: IncomingEmail): InboxResult["label"] | null {
   const s = `${e.subject} ${e.body.slice(0, 600)}`.toLowerCase();
-  if (/thank you for (applying|your application)|application (was )?received|we('ve| have) received your application/.test(s)) return "confirmation";
+  if (/thank you for (applying|your application)|thanks for applying|application (was )?received|we('ve| have) received your application|your application was sent to|application (has been )?submitted|application confirmation/.test(s)) return "confirmation";
   if (/unfortunately|not (to )?move forward|decided to pursue other|position has been filled|no longer under consideration/.test(s)) return "rejection";
   if (/job alert|jobs you may be interested in|new jobs for you/.test(s)) return "job_alert";
   return null;
@@ -64,3 +64,23 @@ export const STAGE_FOR_LABEL: Partial<Record<InboxResult["label"], string>> = {
   rejection: "rejected",
   offer: "offer",
 };
+
+/** "Your application was sent to Atlassian" (LinkedIn Easy Apply) and similar subjects name the company directly. */
+export function companyFromSubject(subject: string): string {
+  const m = subject.match(/application (?:was sent to|to|for .+? at)\s+(.+?)\s*$/i) ?? subject.match(/thank(?:s| you) for applying (?:to|at)\s+(.+?)[!.]?\s*$/i);
+  return m ? m[1].replace(/[!.]+$/, "").trim() : "";
+}
+
+/**
+ * Finds the job a confirmation email is about: same company, then the closest title.
+ * Approved jobs win over ones still waiting in the queue.
+ */
+export function matchJob<T extends { id: string; company: string; title: string; status: string }>(company: string, role: string, jobs: T[]): T | undefined {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const c = norm(company);
+  if (c.length < 2) return undefined;
+  const words = new Set(role.toLowerCase().split(/\W+/).filter((w) => w.length > 2));
+  const candidates = jobs.filter((j) => { const jc = norm(j.company); return jc && (jc.includes(c) || c.includes(jc)); });
+  const score = (j: T) => j.title.toLowerCase().split(/\W+/).filter((w) => words.has(w)).length * 10 + (j.status === "approved" ? 5 : 0);
+  return candidates.sort((a, b) => score(b) - score(a))[0];
+}

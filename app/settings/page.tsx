@@ -1,4 +1,5 @@
 "use client";
+import { windowLabel } from "@/lib/schedule";
 import { useEffect, useState } from "react";
 import { apiGet, apiUpload, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
@@ -8,6 +9,8 @@ import { parseConnectionsCsv } from "@/agents/referrals";
 import type { SearchSettings, SourceName } from "@/lib/types";
 
 type Profile = { user_id: string; settings: Partial<SearchSettings>; resumes: Record<string, string>; preferences: string; inbound_secret: string };
+const HOURS = Array.from({ length: 24 }, (_, h) => h);
+const hourLabel = (h: number) => (h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h === 12 ? "12 PM" : `${h - 12} PM`);
 type WL = { id: number; name: string; ats: string; slug: string; enabled: boolean; tracks: string[]; last_error?: string | null };
 const SOURCE_LABELS: Record<SourceName, string> = {
   greenhouse: "Greenhouse career pages (free feed)", lever: "Lever career pages (free feed)", ashby: "Ashby career pages (free feed)",
@@ -100,7 +103,7 @@ export default function Settings() {
   return (
     <>
       <h1>Settings</h1>
-      <p className="muted">Everything the search uses. Changes apply from the next scan.</p>
+      <p className="muted">The rules for how we search: roles, places, sources, scan hours, your resumes and the companies we watch. Changes apply from the next scan. Looking for the jobs themselves? They're on the <a href="/jobs">Jobs</a> page.</p>
       {msg && <div className="card">{msg}</div>}
 
       <h2>Roles</h2>
@@ -138,7 +141,19 @@ export default function Settings() {
           <label key={k}><input type="checkbox" style={{ width: "auto" }} checked={s.sources[k]} onChange={(e) => up({ sources: { ...s.sources, [k]: e.target.checked } })} /> {SOURCE_LABELS[k]}</label>
         ))}
         <label>Scan every (hours)</label>
-        <select value={s.cadenceHours} onChange={(e) => up({ cadenceHours: Number(e.target.value) })}>{[3, 6, 12, 24].map((h) => <option key={h} value={h}>{h}</option>)}</select>
+        <select value={s.cadenceHours} onChange={(e) => up({ cadenceHours: Number(e.target.value) })}>{[1, 2, 3, 6, 12, 24].map((h) => <option key={h} value={h}>{h}</option>)}</select>
+        <label>Only scan between (your local hours)</label>
+        <div className="row list-item">
+          <select value={s.scanStartHour} onChange={(e) => up({ scanStartHour: Number(e.target.value) })}>{HOURS.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select>
+          <span>and</span>
+          <select value={s.scanEndHour} onChange={(e) => up({ scanEndHour: Number(e.target.value) })}>{HOURS.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select>
+          <select value={s.scanTimeZone} onChange={(e) => up({ scanTimeZone: e.target.value })}>
+            {[["America/Chicago", "Central"], ["America/New_York", "Eastern"], ["America/Denver", "Mountain"], ["America/Los_Angeles", "Pacific"], ["Asia/Kolkata", "India"]].map(([z, l]) => <option key={z} value={z}>{l}</option>)}
+          </select>
+        </div>
+        <p className="muted small">Scans run {windowLabel(s)}. The last scan of the day starts in the 9 PM hour.</p>
+        <label>LinkedIn post searches (public posts from anyone, plus your connections when Connections.csv is uploaded)</label>
+        <ListEditor items={s.linkedinPostQueries} placeholder='Add a search, e.g. hiring "AI platform"' onChange={(linkedinPostQueries) => up({ linkedinPostQueries })} />
       </div>
 
       <h2>Scoring, approval and limits</h2>
@@ -191,8 +206,14 @@ export default function Settings() {
         <label>SECRET (keep private)</label><input readOnly value={prof.inbound_secret} />
       </div>
 
-      <h2>Company watchlist ({list.length})</h2>
-      <p className="muted small">Changes here save right away. Edit a name or address in place, untick to pause a company, or remove it.</p>
+      <h2>Companies we watch ({list.length})</h2>
+      <p className="muted small">
+        These are the companies whose career pages each scan checks for openings, on top of LinkedIn and job boards. The jobs found are on the <a href="/jobs">Jobs</a> page.
+        Changes here save right away: edit a name or address in place, untick to pause a company, or remove it.
+        {list.some((c) => c.last_error) && <> <span className="err">{list.filter((c) => c.last_error).length} had an error on the last scan</span>, shown in red below.</>}
+      </p>
+      <details className="card" open={list.length < 30}>
+      <summary><strong>Show the list</strong> <span className="muted small">({list.filter((c) => c.enabled).length} on, {list.filter((c) => !c.enabled).length} paused)</span></summary>
       {list.length === 0 && <div className="card row"><span>Your watchlist is empty.</span><button className="primary" onClick={seedWatchlist}>Load the starter list of {DEFAULT_WATCHLIST.length} companies</button></div>}
       <div className="card row">
         <input placeholder="Company name" value={newCo.name} onChange={(e) => setNewCo({ ...newCo, name: e.target.value })} style={{ flex: 2 }} />
@@ -216,6 +237,7 @@ export default function Settings() {
             <td className="small muted">{c.tracks.join(", ")}</td>
             <td><button onClick={async () => { await supabase().from("watchlist").delete().eq("id", c.id); wl.reload(); }}>Remove</button></td>
           </tr>))}</tbody></table>
+      </details>
       <div className="savebar">
         <button className="primary" onClick={save} disabled={!dirty}>Save settings</button>
         <span className="muted small">{dirty ? "You have unsaved changes to roles, locations, scoring or resumes." : "All changes saved."}</span>

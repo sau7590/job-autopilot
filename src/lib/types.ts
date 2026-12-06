@@ -2,7 +2,7 @@
 export interface Job {
   /** Stable id: `${source}:${sourceId}` */
   id: string;
-  source: SourceName;
+  source: SourceName | "manual";
   sourceId: string;
   title: string;
   company: string;
@@ -59,6 +59,12 @@ export interface SearchSettings {
   scoreThreshold: number; // 0-100; below is hidden
   autoApproveThreshold: number | null; // null = never auto-approve
   cadenceHours: number;
+  /** Scans only run between these local hours (inclusive start, inclusive end hour), in scanTimeZone. */
+  scanStartHour: number;
+  scanEndHour: number;
+  scanTimeZone: string;
+  /** Searches run against public LinkedIn posts, e.g. hiring "forward deployed". */
+  linkedinPostQueries: string[];
   sources: Record<SourceName, boolean>;
   dailyApplyCap: number;
   monthlyBudgetUsd: number;

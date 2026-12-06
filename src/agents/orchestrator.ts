@@ -102,10 +102,14 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
     }
     if (s.sources.linkedin_posts) {
       const authors = deps.connections.map((c) => c.url).filter(Boolean).slice(0, 200);
-      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, authors), token, fetcher));
-      const mapped = (items ?? []).map(mapLinkedinPost).filter((j): j is Job => !!j);
-      logs.push({ source: "linkedin_posts", target: "public hiring posts, last 24h", ok: !error, count: mapped.length, error, ms });
-      jobs.push(...mapped);
+      const runs: [string, string[]][] = [["public hiring posts matching your searches, last 24h", []]];
+      if (authors.length) runs.push([`hiring posts by ${authors.length} of your connections, last 24h`, authors]);
+      for (const [target, who] of runs) {
+        const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, who), token, fetcher));
+        const mapped = (items ?? []).map(mapLinkedinPost).filter((j): j is Job => !!j);
+        logs.push({ source: "linkedin_posts", target, ok: !error, count: mapped.length, error, ms });
+        jobs.push(...mapped);
+      }
     }
   }
   return { jobs, logs };

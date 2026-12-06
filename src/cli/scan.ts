@@ -1,10 +1,11 @@
 /**
- * Background worker: one scan for every user. Runs every 3 hours from GitHub Actions
+ * Background worker: one scan for every user. Runs hourly from GitHub Actions
  * (see .github/workflows/scan.yml), so long scans are not limited by web hosting timeouts.
- * Each user's own cadence setting decides whether this run scans for them.
+ * Each user's scan hours (default 6 AM to 9 PM Central) and cadence decide whether this run scans for them.
  */
 import { runScan } from "@/agents/orchestrator";
 import { Scorer } from "@/agents/scorer";
+import { inScanWindow, windowLabel } from "@/lib/schedule";
 import { loadUsers, recordWatchlistHealth, saveScan, serviceClient } from "@/lib/store";
 
 function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
@@ -29,6 +30,10 @@ async function main() {
   console.log(`models: scorer ${process.env.SCORER_MODEL || "claude-opus-5-5 (default)"}, writer ${process.env.CLAUDE_MODEL || "claude-opus-5-5 (default)"}; Anthropic key ${process.env.ANTHROPIC_API_KEY ? "set" : "MISSING"}; Apify token ${process.env.APIFY_TOKEN ? "set" : "MISSING"}`);
   const users = await loadUsers(db);
   for (const u of users) {
+    if (!process.env.FORCE_SCAN && !inScanWindow(u.settings)) {
+      console.log(`skip ${u.userId}: outside scan hours (${windowLabel(u.settings)})`);
+      continue;
+    }
     const { data: last } = await db.from("scan_runs").select("started_at").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(1);
     const hoursSince = last?.[0] ? (Date.now() - new Date(last[0].started_at).getTime()) / 36e5 : Infinity;
     if (hoursSince < u.settings.cadenceHours - 0.25 && !process.env.FORCE_SCAN) {

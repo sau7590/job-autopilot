@@ -105,15 +105,41 @@ export function mapLinkedinJob(item: Item): Job | null {
 }
 
 /** Public "hiring" posts, read without login, as leads. */
+/**
+ * Public LinkedIn post search. With authorUrls the actor only returns posts by those people, so the
+ * orchestrator runs it twice: once open to everyone (the user's searches) and once limited to their connections.
+ */
 export function linkedinPostsInput(settings: SearchSettings, authorUrls: string[] = []) {
+  const custom = (settings.linkedinPostQueries ?? []).map((q) => q.trim()).filter(Boolean);
   const roles = [...new Set(settings.tracks.flatMap((t) => t.titles))].slice(0, 8);
   return {
-    searchQueries: roles.map((r) => `hiring "${r}"`),
+    searchQueries: authorUrls.length ? ["hiring"] : custom.length ? custom : roles.map((r) => `hiring "${r}"`),
     postedLimit: "24h",
     sortBy: "date",
-    maxPosts: 100,
+    maxPosts: authorUrls.length ? 100 : 200,
     ...(authorUrls.length ? { authorUrls } : {}),
   };
+}
+
+const HIRING = /\bhiring\b|\bjoin (our|my) team\b|\bopen (role|position)s?\b|\bwe(?:'|’)re looking for\b|\blooking to hire\b/i;
+
+/** Best guess at the role a hiring post is about, e.g. "Senior, Principal, and Senior Principal FDEs". */
+export function postRoleHint(text: string): string | null {
+  const flat = text.replace(/\s+/g, " ");
+  const m = flat.match(/\b(?:hiring|looking for|looking to hire)\s+(?:for\s+)?(?:an?\s+|our\s+(?:next|first)\s+|multiple\s+|several\s+)?([A-Z][\w/&+\-]*(?:[ ,]+(?:and\s+|&\s+)?[A-Z][\w/&+\-]*){0,7})/);
+  if (m) return m[1].replace(/[ ,]+$/, "").slice(0, 90);
+  const known = flat.match(/\b(forward deployed engineer\w*|FDEs?|AI engineering manager|head of AI|machine learning manager|AI lead|applied AI engineer|staff AI engineer|ML engineer|AI architect)\b/i);
+  return known ? known[1] : null;
+}
+
+/** The hiring company named in a post ("team at Atlassian", "#Atlassian"), or null. */
+export function postCompanyHint(text: string): string | null {
+  const at = text.match(/\b(?:team|role|roles|positions?|us)\s+at\s+([A-Z][A-Za-z0-9&.\-]+(?:\s[A-Z][A-Za-z0-9&.\-]+)?)/);
+  if (at) return at[1].replace(/[.,]$/, "");
+  const join = text.match(/\bjoin\s+([A-Z][A-Za-z0-9&.\-]+(?:\s[A-Z][A-Za-z0-9&.\-]+)?)/);
+  if (join && !/^(Our|My|Us|The|A)$/i.test(join[1])) return join[1];
+  const tag = text.match(/#([A-Z][A-Za-z0-9]{2,})/);
+  return tag && !/^(Hiring|AI|ML|Jobs|Remote|Tech)/i.test(tag[1]) ? tag[1] : null;
 }
 
 export function mapLinkedinPost(item: Item): Job | null {
@@ -121,19 +147,23 @@ export function mapLinkedinPost(item: Item): Job | null {
   const text = pick(item, "content", "text", "commentary");
   const url = pick(item, "linkedinUrl", "url", "postUrl");
   if (!id || !text || !url) return null;
-  if (!/\bhiring\b|\bjoin (our|my) team\b|\bopen role/i.test(text)) return null;
+  if (!HIRING.test(text)) return null;
   const author = pick(item, "author.name", "authorName") ?? "LinkedIn post";
-  const company = pick(item, "author.info", "author.position", "authorHeadline") ?? author;
+  const headline = pick(item, "author.info", "author.position", "authorHeadline");
+  const role = postRoleHint(text);
+  const company = postCompanyHint(text) ?? headline?.split(/ at | @ |\|/i)[1]?.trim() ?? headline ?? author;
+  const link = pick(item, "article.link", "article.url", "linkUrl", "link");
   return {
     id: `linkedin_posts:${id}`,
     source: "linkedin_posts",
     sourceId: id,
-    title: `Hiring post by ${author}`,
+    title: role ? `${role} (hiring post by ${author})` : `Hiring post by ${author}`,
     company,
     location: "",
     remote: looksRemote(text),
     url,
-    description: text,
+    applyUrl: link && /^https?:/.test(link) ? link : undefined,
+    description: `Posted by ${author}${headline ? ` (${headline})` : ""}.\n\n${text}`,
     postedAt: pick(item, "postedAt.date", "postedAt", "createdAt"),
     ats: "linkedin",
   };

@@ -6,7 +6,7 @@ import { supabase } from "@/lib/browser";
 import { useSession } from "./hooks";
 
 const NAV = [
-  ["/", "Home"], ["/queue", "Queue"], ["/applications", "Applications"], ["/inbox", "Inbox"],
+  ["/", "Home"], ["/jobs", "Jobs"], ["/applications", "Applications"], ["/inbox", "Inbox"],
   ["/sources", "Search sources"], ["/insights", "Insights"], ["/settings", "Settings"],
 ] as const;
 

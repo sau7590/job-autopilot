@@ -83,3 +83,21 @@ describe("runActor", () => {
     await expect(runActor("a~b", {}, "t", fetcher, 60, 1)).rejects.toThrow(/failed/);
   });
 });
+
+import { postRoleHint, postCompanyHint, linkedinPostsInput } from "@/agents/sources/apify";
+describe("LinkedIn hiring posts", () => {
+  const atlassian = "If you’re an engineer who hates being siloed from customers and loves shipping production AI, take a look at what our Forward Deployed Engineering (FDE) team at Atlassian is building.\nWe’re hiring Senior, Principal, and Senior Principal FDEs across Bengaluru, San Francisco, London, and Gdańsk (with Atlassian’s flexible remote-first setup).\n#Atlassian #EngineeringJobs #FDE #AI #Hiring";
+  it("pulls the role and company out of a real-style post", () => {
+    expect(postRoleHint(atlassian)).toMatch(/^Senior, Principal, and Senior Principal FDEs/);
+    expect(postCompanyHint(atlassian)).toBe("Atlassian");
+    const job = mapLinkedinPost({ id: "7534975042728742912", content: atlassian, linkedinUrl: "https://www.linkedin.com/posts/x", author: { name: "Rajat Dubey" } });
+    expect(job?.company).toBe("Atlassian");
+    expect(job?.title).toContain("FDEs");
+    expect(job?.remote).toBe(true);
+  });
+  it("searches public posts with the user's queries, and connections separately", () => {
+    expect(linkedinPostsInput(DEFAULT_SETTINGS).searchQueries).toContain('hiring "forward deployed"');
+    expect(linkedinPostsInput(DEFAULT_SETTINGS).authorUrls).toBeUndefined();
+    expect(linkedinPostsInput(DEFAULT_SETTINGS, ["https://linkedin.com/in/a"]).authorUrls).toEqual(["https://linkedin.com/in/a"]);
+  });
+});

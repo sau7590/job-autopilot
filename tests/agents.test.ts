@@ -53,3 +53,25 @@ describe("role strategist", () => {
     expect(s.topCompaniesSeen).toEqual([{ company: "Acme", highScoring: 2, onWatchlist: false }]);
   });
 });
+
+import { companyFromSubject, matchJob, quickLabel as ql } from "@/agents/inbox";
+describe("submission proof", () => {
+  it("recognizes confirmation emails, including LinkedIn Easy Apply", () => {
+    expect(ql({ id: "1", from: "jobs-noreply@linkedin.com", subject: "Saurabh, your application was sent to Atlassian", body: "", receivedAt: "" })).toBe("confirmation");
+    expect(ql({ id: "2", from: "no-reply@greenhouse.io", subject: "Thanks for applying to Glean!", body: "", receivedAt: "" })).toBe("confirmation");
+  });
+  it("reads the company from the subject", () => {
+    expect(companyFromSubject("Saurabh, your application was sent to Atlassian")).toBe("Atlassian");
+    expect(companyFromSubject("Thanks for applying to Glean!")).toBe("Glean");
+  });
+  it("matches the job by company and the closest title, preferring approved jobs", () => {
+    const jobs = [
+      { id: "a", company: "Atlassian", title: "Senior Data Analyst", status: "new" },
+      { id: "b", company: "Atlassian", title: "Principal Forward Deployed Engineer", status: "approved" },
+      { id: "c", company: "Glean", title: "AI Lead", status: "approved" },
+    ];
+    expect(matchJob("Atlassian", "Principal Forward Deployed Engineer", jobs)?.id).toBe("b");
+    expect(matchJob("Atlassian", "", jobs)?.id).toBe("b");
+    expect(matchJob("Stripe", "AI Lead", jobs)).toBeUndefined();
+  });
+});

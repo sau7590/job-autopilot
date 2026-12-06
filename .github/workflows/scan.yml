@@ -1,7 +1,9 @@
 name: Scan jobs
 on:
   schedule:
-    - cron: "17 */3 * * *" # every 3 hours; each user's cadence setting can skip runs
+    # Hourly from 11:17 to 03:17 UTC, which covers 6 AM to 9 PM Central in both CST and CDT.
+    # The worker then checks each user's own scan hours and cadence, so most of these runs exit in seconds.
+    - cron: "17 0-3,11-23 * * *"
   workflow_dispatch:
     inputs:
       force: { description: "Scan everyone now, ignoring cadence", type: boolean, default: false }

@@ -53,6 +53,14 @@ export const DEFAULT_SETTINGS: SearchSettings = {
   scoreThreshold: 55,
   autoApproveThreshold: null,
   cadenceHours: 3,
+  scanStartHour: 6,
+  scanEndHour: 21,
+  scanTimeZone: "America/Chicago",
+  linkedinPostQueries: [
+    'hiring "forward deployed"', "hiring FDE AI", 'hiring "AI engineering manager"', 'hiring "head of AI"',
+    'hiring "machine learning manager"', 'hiring "director of AI"', 'hiring "AI lead"', 'hiring "staff AI engineer"',
+    'hiring "applied AI"', 'hiring "GenAI architect"', 'hiring "AI solutions architect"', '"hiring" "LLM" manager',
+  ],
   sources: {
     greenhouse: true,
     lever: true,
