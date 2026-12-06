@@ -26,6 +26,21 @@ function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
   if (r.scoreErrors.count) console.log(`::warning::${r.scoreErrors.count} Claude scoring calls failed: ${r.scoreErrors.samples.join(" || ")}`);
 }
 
+/** Prints the best jobs found in the last 24 hours, so a scan's log shows at a glance whether it is finding good jobs. */
+async function printTopJobs(db: ReturnType<typeof serviceClient>, userId: string) {
+  const since = new Date(Date.now() - 24 * 36e5).toISOString();
+  const { data } = await db.from("jobs").select("title, company, location, source, score, grade, posted_at")
+    .eq("user_id", userId).gte("first_seen_at", since).not("score", "is", null).order("score", { ascending: false }).limit(30);
+  const rows = data ?? [];
+  const fde = rows.filter((j) => /forward.deployed|\bFDE\b/i.test(j.title)).length;
+  console.log(`\ntop ${rows.length} scored jobs first seen in the last 24h (${fde} forward deployed):`);
+  for (const j of rows) console.log(`  ${String(j.score).padStart(3)} ${j.grade ?? "-"} | ${j.title} | ${j.company} | ${j.location ?? ""} | ${j.source}${j.posted_at ? ` | posted ${String(j.posted_at).slice(0, 10)}` : ""}`);
+  const { data: bySource } = await db.from("jobs").select("source").eq("user_id", userId).gte("first_seen_at", since).limit(1000);
+  const counts: Record<string, number> = {};
+  for (const r of bySource ?? []) counts[r.source] = (counts[r.source] ?? 0) + 1;
+  console.log("jobs first seen in the last 24h by source:", JSON.stringify(counts));
+}
+
 async function main() {
   const db = serviceClient();
   const failures: string[] = [];
@@ -60,6 +75,7 @@ async function main() {
     await saveScan(db, u.userId, result, u.settings.scoreThreshold);
     await recordWatchlistHealth(db, u.userId, result.logs).catch((e) => console.warn(`Watchlist health not saved: ${e.message}`));
     report(u.userId, result);
+    await printTopJobs(db, u.userId).catch((e) => console.warn(`Top jobs not printed: ${e.message}`));
     if (result.scoreAttempts > 0 && result.scored.length === 0) failures.push(`user ${u.userId}: all ${result.scoreAttempts} Claude scoring calls failed`);
   }
   if (!users.length) console.log("::warning::No user profiles found. Sign in to the portal and open Settings once.");
