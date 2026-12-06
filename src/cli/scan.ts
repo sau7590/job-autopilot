@@ -1,3 +1,5 @@
+import { checkedRecently, discoverBoard, noBoardNote } from "@/agents/discover";
+import type { WatchCompany } from "@/lib/types";
 /**
  * Background worker: one scan for every user. Runs hourly from GitHub Actions
  * (see .github/workflows/scan.yml), so long scans are not limited by web hosting timeouts.
@@ -41,6 +43,38 @@ async function printTopJobs(db: ReturnType<typeof serviceClient>, userId: string
   console.log("jobs first seen in the last 24h by source:", JSON.stringify(counts));
 }
 
+/**
+ * Companies known only by their website need Apify to be read. Each scan looks for a free direct job board for up to
+ * DISCOVER_PER_SCAN of them (careers-page links first, then name guesses), switches the ones it finds, and re-checks the rest weekly.
+ */
+async function discoverBoards(db: ReturnType<typeof serviceClient>, u: Awaited<ReturnType<typeof loadUsers>>[number]) {
+  const limit = Number(process.env.DISCOVER_PER_SCAN ?? 40);
+  const { data } = await db.from("watchlist").select("id, name, slug, last_error").eq("user_id", u.userId).eq("ats", "other");
+  const due = (data ?? []).filter((r) => !checkedRecently(r.last_error)).slice(0, limit);
+  if (!due.length) return;
+  let switched = 0;
+  await pool(due, 6, async (r) => {
+    const found = await discoverBoard(r.name, r.slug, u.settings);
+    if (found) {
+      const { error } = await db.from("watchlist").update({ ats: found.ats, slug: found.slug, last_error: null }).eq("id", r.id);
+      if (error) { console.warn(`Could not switch ${r.name}: ${error.message}`); return; }
+      const w = u.watchlist.find((c) => c.ats === "other" && c.slug === r.slug);
+      if (w) { w.ats = found.ats as WatchCompany["ats"]; w.slug = found.slug; }
+      switched++;
+      console.log(`board found: ${r.name} -> ${found.ats} ${found.slug} (${found.openings} openings, ${found.relevant} fit)`);
+    } else {
+      await db.from("watchlist").update({ last_error: noBoardNote() }).eq("id", r.id);
+    }
+  });
+  const left = (data ?? []).length - switched;
+  console.log(`board discovery: checked ${due.length} website-only companies, switched ${switched} to free feeds; ${left} still website-only`);
+}
+
+async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
+}
+
 async function main() {
   const db = serviceClient();
   const failures: string[] = [];
@@ -64,6 +98,7 @@ async function main() {
     const { data: recent } = await db.from("scan_runs").select("started_at, source_logs").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(30);
     const lastLinkedinJobsAt = (recent ?? []).find((r) => (r.source_logs ?? []).some((l: { source: string; ok: boolean; target: string }) =>
       l.source === "linkedin_jobs" && l.ok && !l.target.startsWith("skipped")))?.started_at ?? null;
+    await discoverBoards(db, u).catch((e) => console.warn(`Board discovery failed: ${e.message}`));
     const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
     const { data: monthRuns } = await db.from("scan_runs").select("apify_cost_usd").eq("user_id", u.userId).gte("started_at", monthStart.toISOString());
     const apifySpentThisMonthUsd = (monthRuns ?? []).reduce((a, r) => a + Number(r.apify_cost_usd ?? 0), 0);

@@ -12,6 +12,8 @@ type Profile = { user_id: string; settings: Partial<SearchSettings>; resumes: Re
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const hourLabel = (h: number) => (h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h === 12 ? "12 PM" : `${h - 12} PM`);
 type Check = { ok: boolean; ats: string; slug: string; openings?: number; relevant?: number; examples?: string[]; error?: string; switchedFrom?: { ats: string; slug: string }; note?: string };
+/** "No free job board found (checked …)" is a note from board discovery, not a failure. */
+const isErr = (e?: string | null) => !!e && !e.startsWith("No free job board found");
 type WL = { id: number; name: string; ats: string; slug: string; enabled: boolean; tracks: string[]; last_error?: string | null };
 const SOURCE_LABELS: Record<SourceName, string> = {
   greenhouse: "Greenhouse career pages (free feed)", lever: "Lever career pages (free feed)", ashby: "Ashby career pages (free feed)",
@@ -250,7 +252,7 @@ export default function Settings() {
       <p className="muted small">
         These are the companies whose career pages each scan checks for openings, on top of LinkedIn and job boards. The jobs found are on the <a href="/jobs">Jobs</a> page.
         Changes here save right away: edit a name or address in place, untick to pause a company, or remove it.
-        {list.some((c) => c.last_error) && <> <span className="err">{list.filter((c) => c.last_error).length} had an error on the last scan</span>, shown in red below.</>}
+        {list.some((c) => isErr(c.last_error)) && <> <span className="err">{list.filter((c) => isErr(c.last_error)).length} had an error on the last scan</span>, shown in red below.</>}
       </p>
       <div className="card row">
         <button className="primary" disabled={!!checking && checking.startsWith("Checked ") && checking.endsWith("…")} onClick={() => checkAll(list.filter((c) => c.enabled))}>Check every company now</button>
@@ -281,7 +283,8 @@ export default function Settings() {
                 <option value="other">Website</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="workday">Workday</option><option value="smartrecruiters">SmartRecruiters</option>
               </select>
               <input defaultValue={c.slug} onBlur={(e) => e.target.value.trim() && e.target.value !== c.slug && updateCompany(c.id, { slug: e.target.value.trim() })} />
-            </div>{c.last_error && <div className="small" style={{ color: "var(--bad, #c0392b)" }} title={c.last_error}>Last scan failed: {String(c.last_error).slice(0, 80)}</div>}</td>
+            </div>{isErr(c.last_error) ? <div className="small" style={{ color: "var(--bad, #c0392b)" }} title={c.last_error!}>Last scan failed: {String(c.last_error).slice(0, 80)}</div>
+              : c.last_error ? <div className="small muted">{c.last_error}. Read only when Apify budget is left.</div> : null}</td>
             <td className="small" style={{ minWidth: 190 }}><CheckCell check={checks[c.id]} company={c.name} onCheck={() => checkOne(c.id).then(() => wl.reload())} /></td>
             <td><button onClick={async () => { await supabase().from("watchlist").delete().eq("id", c.id); wl.reload(); }}>Remove</button></td>
           </tr>))}</tbody></table>
