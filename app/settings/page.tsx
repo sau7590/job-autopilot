@@ -19,18 +19,23 @@ export default function Settings() {
   const [s, setS] = useState<SearchSettings | null>(null);
   const [prof, setProf] = useState<Profile | null>(null);
   const [msg, setMsg] = useState("");
+  const [loadError, setLoadError] = useState("");
   const wl = useData(() => supabase().from("watchlist").select("*").order("name"));
   const [newCo, setNewCo] = useState({ name: "", ats: "other", slug: "" });
 
   useEffect(() => {
     (async () => {
       const { data: u } = await supabase().auth.getUser();
-      let { data } = await supabase().from("profiles").select("*").maybeSingle();
+      let { data, error } = await supabase().from("profiles").select("*").maybeSingle();
+      if (error) return setLoadError(error.message);
       if (!data) {
         // First sign-in: create the profile and seed the watchlist.
-        await supabase().from("profiles").insert({ user_id: u.user!.id, settings: DEFAULT_SETTINGS, display_name: u.user!.email });
-        await supabase().from("watchlist").insert(DEFAULT_WATCHLIST.map((c) => ({ ...c, user_id: u.user!.id })));
-        ({ data } = await supabase().from("profiles").select("*").maybeSingle());
+        const ins = await supabase().from("profiles").insert({ user_id: u.user!.id, settings: DEFAULT_SETTINGS, display_name: u.user!.email });
+        if (ins.error) return setLoadError(ins.error.message);
+        const seed = await supabase().from("watchlist").insert(DEFAULT_WATCHLIST.map((c) => ({ ...c, user_id: u.user!.id })));
+        if (seed.error) setMsg(`Watchlist not seeded: ${seed.error.message}`);
+        ({ data, error } = await supabase().from("profiles").select("*").maybeSingle());
+        if (error || !data) return setLoadError(error?.message ?? "Profile was not created");
         wl.reload();
       }
       setProf(data as Profile);
@@ -38,6 +43,14 @@ export default function Settings() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  if (loadError)
+    return (
+      <div className="card">
+        <strong className="err">Settings could not load.</strong>
+        <p>{loadError}</p>
+        <p className="muted small">If this says permission denied, run supabase/migrations/002_grants.sql in the Supabase SQL Editor, then reload.</p>
+      </div>
+    );
   if (!s || !prof) return <p>Loading settings…</p>;
 
   const save = async () => {
