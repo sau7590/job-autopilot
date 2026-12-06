@@ -65,6 +65,8 @@ export interface SearchSettings {
   scanTimeZone: string;
   /** Searches run against public LinkedIn posts, e.g. hiring "forward deployed". */
   linkedinPostQueries: string[];
+  /** Most jobs Claude scores per scan; the rest wait for the next scan. */
+  maxScoresPerScan: number;
   sources: Record<SourceName, boolean>;
   dailyApplyCap: number;
   monthlyBudgetUsd: number;

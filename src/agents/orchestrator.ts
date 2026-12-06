@@ -31,6 +31,10 @@ export interface ScanResult {
   /** Jobs sent to Claude, and the errors seen when scoring failed (first few, de-duplicated). */
   scoreAttempts: number;
   scoreErrors: { count: number; samples: string[] };
+  /** Passed the filters but not scored yet (over the per-scan cap, or scoring failed). Kept so the next scan scores them. */
+  pending: Job[];
+  /** Found but filtered out, with the reason, so the portal can show everything that was looked at. */
+  filtered: { job: Job; reason: string }[];
 }
 
 export interface ScanDeps {
@@ -43,6 +47,8 @@ export interface ScanDeps {
   apifyToken?: string;
   fetcher?: Fetcher;
   now?: Date;
+  /** Jobs saved as "awaiting score" by earlier scans; they are scored before they expire from their source. */
+  backlog?: Job[];
   /** Cap on LLM calls per scan (budget guard). */
   maxScoresPerScan?: number;
   concurrency?: number;
@@ -118,7 +124,7 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
 export async function runScan(deps: ScanDeps): Promise<ScanResult> {
   const now = deps.now ?? new Date();
   const { jobs, logs } = await collect(deps);
-  const unique = dedupe(jobs);
+  const unique = dedupe([...jobs, ...(deps.backlog ?? [])]);
   const fresh = unique.filter((j) => !deps.seenIds.has(j.id));
   const { kept, dropped } = applyRules(fresh, deps.settings, now);
   const droppedCounts: Record<string, number> = {};
@@ -133,6 +139,8 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
     else if (!r) errors.push("Claude declined or returned no parseable score");
     return r ? { r, job } : null;
   });
+  const scoredIds = new Set(scoredRaw.filter((x) => x).map((x) => x!.job.id));
+  const pending = kept.filter((j) => !scoredIds.has(j.id));
 
   const scored: ScanResult["scored"] = [];
   for (const item of scoredRaw) {
@@ -158,5 +166,7 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
     autoApproved,
     scoreAttempts: queue.length,
     scoreErrors: { count: errors.length, samples: [...new Set(errors.map((e) => e.slice(0, 300)))].slice(0, 5) },
+    pending,
+    filtered: dropped,
   };
 }

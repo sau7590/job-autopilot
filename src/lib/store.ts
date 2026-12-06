@@ -19,6 +19,7 @@ export interface UserContext {
   watchlist: WatchCompany[];
   connections: Connection[];
   seenIds: Set<string>;
+  backlog: Job[];
   feedback: { title: string; company: string; verdict: "good" | "bad"; note?: string }[];
 }
 
@@ -27,11 +28,13 @@ export async function loadUsers(db: SupabaseClient): Promise<UserContext[]> {
   if (error) throw error;
   const out: UserContext[] = [];
   for (const p of profiles ?? []) {
-    const [wl, conns, seen, fb] = await Promise.all([
+    const [wl, conns, seen, fb, pend] = await Promise.all([
       db.from("watchlist").select("id, name, ats, slug, tracks").eq("user_id", p.user_id).eq("enabled", true),
       db.from("connections").select("first_name, last_name, url, company, position").eq("user_id", p.user_id),
-      db.from("jobs").select("id").eq("user_id", p.user_id).gte("first_seen_at", new Date(Date.now() - 60 * 864e5).toISOString()),
+      // Filtered and not-yet-scored jobs are not "seen": they are looked at again, so loosened filters take effect.
+      db.from("jobs").select("id").eq("user_id", p.user_id).not("status", "in", "(filtered,pending)").gte("first_seen_at", new Date(Date.now() - 60 * 864e5).toISOString()).limit(20000),
       db.from("jobs").select("title, company, feedback, feedback_note").eq("user_id", p.user_id).not("feedback", "is", null).order("status_at", { ascending: false }).limit(20),
+      db.from("jobs").select("*").eq("user_id", p.user_id).eq("status", "pending").gte("first_seen_at", new Date(Date.now() - 21 * 864e5).toISOString()).limit(1000),
     ]);
     out.push({
       userId: p.user_id,
@@ -41,6 +44,7 @@ export async function loadUsers(db: SupabaseClient): Promise<UserContext[]> {
       watchlist: await healWatchlist(db, (wl.data ?? []) as (WatchCompany & { id: number })[]),
       connections: (conns.data ?? []).map((c) => ({ firstName: c.first_name, lastName: c.last_name, url: c.url, company: c.company, position: c.position })),
       seenIds: new Set((seen.data ?? []).map((r) => r.id)),
+      backlog: (pend.data ?? []).map(rowToJob),
       feedback: (fb.data ?? []).map((r) => ({ title: r.title, company: r.company, verdict: r.feedback, note: r.feedback_note ?? undefined })),
     });
   }
@@ -72,6 +76,15 @@ export async function recordWatchlistHealth(db: SupabaseClient, userId: string, 
       .eq("user_id", userId).eq("ats", l.source).eq("slug", l.target)));
 }
 
+/** Rebuilds a Job from a stored row (used for jobs waiting to be scored). */
+export function rowToJob(r: Record<string, any>): Job {
+  return {
+    id: r.id, source: r.source, sourceId: r.id, title: r.title, company: r.company, location: r.location ?? "", remote: !!r.remote,
+    url: r.url, applyUrl: r.apply_url ?? undefined, description: r.description ?? "", postedAt: r.posted_at ?? undefined,
+    salaryMin: r.salary_min ?? undefined, salaryMax: r.salary_max ?? undefined, ats: r.ats ?? undefined, easyApply: r.easy_apply ?? undefined,
+  };
+}
+
 export function jobRow(userId: string, j: Job) {
   return {
     user_id: userId, id: j.id, source: j.source, title: j.title, company: j.company, location: j.location, remote: j.remote,
@@ -89,9 +102,25 @@ export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult
     status: r.autoApproved.includes(s.jobId) ? "approved" : s.score >= threshold ? "new" : "archived",
     status_at: new Date().toISOString(),
   }));
+  // Only jobs not stored before (or stored as filtered / awaiting score) reach here, so overwriting is safe.
   for (let i = 0; i < rows.length; i += 200) {
-    const { error } = await db.from("jobs").upsert(rows.slice(i, i + 200), { onConflict: "user_id,id", ignoreDuplicates: true });
+    const { error } = await db.from("jobs").upsert(rows.slice(i, i + 200), { onConflict: "user_id,id" });
     if (error) throw error;
+  }
+  const now = new Date().toISOString();
+  const pending = r.pending.map((j) => ({ ...jobRow(userId, j), status: "pending", status_at: now, filter_reason: null }));
+  const filtered = r.filtered.map(({ job, reason }) => ({ ...jobRow(userId, job), description: null, status: "filtered", status_at: now, filter_reason: reason }));
+  try {
+    for (const batch of [pending, filtered] as Record<string, unknown>[][]) {
+      for (let i = 0; i < batch.length; i += 500) {
+        const { error } = await db.from("jobs").upsert(batch.slice(i, i + 500), { onConflict: "user_id,id" });
+        if (error) throw error;
+      }
+    }
+    // Filtered jobs not seen for a week have closed or moved; drop them so the table stays small.
+    await db.from("jobs").delete().eq("user_id", userId).eq("status", "filtered").lt("status_at", new Date(Date.now() - 7 * 864e5).toISOString());
+  } catch (e) {
+    console.log(`::warning::Could not save filtered or waiting jobs (run supabase/migrations/004_all_jobs.sql): ${(e as { message?: string }).message ?? e}`);
   }
   const { error } = await db.from("scan_runs").insert({
     user_id: userId, started_at: r.startedAt, finished_at: new Date().toISOString(), fetched: r.fetched, after_dedupe: r.afterDedupe,

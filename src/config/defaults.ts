@@ -53,6 +53,7 @@ export const DEFAULT_SETTINGS: SearchSettings = {
   scoreThreshold: 55,
   autoApproveThreshold: null,
   cadenceHours: 3,
+  maxScoresPerScan: 150,
   scanStartHour: 6,
   scanEndHour: 21,
   scanTimeZone: "America/Chicago",

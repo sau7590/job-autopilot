@@ -39,5 +39,13 @@ describe("orchestrator end to end (sample data, no network, no LLM)", () => {
   it("respects the per-scan scoring budget", async () => {
     const r = await runScan({ ...deps(), maxScoresPerScan: 1 });
     expect(r.scored).toHaveLength(1);
+    expect(r.pending).toHaveLength(r.passedRules - 1); // the rest wait for the next scan
+    expect(r.filtered.map((f) => f.reason).sort()).toEqual(["excluded title keyword", "not senior", "title not relevant", "too old"]);
+  });
+
+  it("scores jobs left waiting by an earlier scan", async () => {
+    const waiting = { id: "manual:old", source: "manual" as const, sourceId: "x", title: "Forward Deployed Engineer, AI", company: "Zeta", location: "", remote: true, url: "https://z", description: "agents" };
+    const r = await runScan({ ...deps(), backlog: [waiting] });
+    expect(r.scored.some((s) => s.jobId === "manual:old")).toBe(true);
   });
 });

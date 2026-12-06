@@ -1,6 +1,6 @@
 "use client";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { api, apiDownload, saveBlob, supabase } from "@/lib/browser";
+import { api, apiDownload, saveBlob, selectAll, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { ago } from "@/ui/Shell";
 import type { Tailored } from "@/agents/tailor";
@@ -10,14 +10,20 @@ type J = {
   easy_apply: boolean | null; posted_at: string | null; first_seen_at: string; salary_min: number | null; salary_max: number | null; score: number | null;
   grade: string | null; track: string | null; reasons: string[] | null; matched_skills: string[] | null; missing_skills: string[] | null;
   work_auth_flag: boolean | null; summary: string | null; referral_names: string[] | null; status: string; status_at: string | null;
-  feedback: string | null; tailored: Tailored | null;
+  feedback: string | null; tailored: Tailored | null; filter_reason?: string | null;
 };
 type SortKey = "score" | "title" | "company" | "location" | "posted" | "found" | "source" | "status";
 
 const COLS = "id,title,company,location,remote,url,apply_url,source,easy_apply,posted_at,first_seen_at,salary_min,salary_max,score,grade,track,reasons,matched_skills,missing_skills,work_auth_flag,summary,referral_names,status,status_at,feedback,tailored";
 const TABS = [
-  ["new", "To review"], ["approved", "Approved"], ["applied", "Applied"], ["snoozed", "Snoozed"], ["skipped", "Skipped"], ["archived", "Low score"], ["all", "All"],
+  ["new", "To review"], ["approved", "Approved"], ["applied", "Applied"], ["pending", "Awaiting score"], ["snoozed", "Snoozed"], ["skipped", "Skipped"],
+  ["archived", "Low score"], ["filtered", "Filtered out"], ["all", "All"],
 ] as const;
+const TAB_HELP: Record<string, string> = {
+  pending: "These passed your filters but haven't been scored yet. Claude scores up to your per-scan limit each scan, so these get scored over the next scans. Press Score now on any of them.",
+  filtered: "Every opening the scans found and filtered out, with the reason. Filters are in Settings. If one looks wrong, open it and press Score now.",
+  archived: "Scored below your threshold in Settings.",
+};
 const STATUS_LABEL: Record<string, string> = Object.fromEntries(TABS);
 const SOURCE_LABEL: Record<string, string> = {
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", career_pages: "Career site", linkedin_jobs: "LinkedIn job", linkedin_posts: "LinkedIn post", indeed: "Indeed", manual: "Added by you",
@@ -28,8 +34,24 @@ const pay = (j: J) => (j.salary_min || j.salary_max ? `${money(j.salary_min)}${j
 const where = (j: J) => [j.remote ? "Remote" : "", j.location ?? ""].filter(Boolean).join(" · ") || "Not stated";
 
 export default function Jobs() {
-  const { data, error, reload } = useData(() => supabase().from("jobs").select(COLS).order("score", { ascending: false, nullsFirst: false }).limit(3000));
-  const all = useMemo(() => (data as J[] | null) ?? [], [data]);
+  const { data, error, reload: reloadMain } = useData(async () => {
+    const run = (cols: string) => selectAll<J>((a, b) =>
+      supabase().from("jobs").select(cols).neq("status", "filtered").order("score", { ascending: false, nullsFirst: false }).order("id").range(a, b), 10000);
+    const r = await run(COLS + ",filter_reason");
+    return r.error ? run(COLS) : r; // before migration 004 there is no filter_reason column
+  });
+  const filteredQ = useData(async () => {
+    const r = await selectAll<J>((a, b) =>
+      supabase().from("jobs").select(COLS + ",filter_reason").eq("status", "filtered").order("first_seen_at", { ascending: false }).order("id").range(a, b), 20000);
+    return r.error ? { data: [] as J[], error: null } : r;
+  });
+  const reload = async () => { await Promise.all([reloadMain(), filteredQ.reload()]); };
+  const [company, setCompany] = useState("");
+  const all = useMemo(() => {
+    const list = [...((data as J[] | null) ?? []), ...((filteredQ.data as J[] | null) ?? [])];
+    const c = company.toLowerCase();
+    return c ? list.filter((j) => j.company.toLowerCase() === c) : list;
+  }, [data, filteredQ.data, company]);
   const [tab, setTab] = useState<string>("new");
   const [q, setQ] = useState("");
   const [minGrade, setMinGrade] = useState("F");
@@ -47,8 +69,10 @@ export default function Jobs() {
 
   // Links from Home use /jobs?tab=approved or /jobs#<job id>.
   useEffect(() => {
-    const t = new URLSearchParams(location.search).get("tab");
+    const params = new URLSearchParams(location.search);
+    const t = params.get("tab");
     if (t && t in STATUS_LABEL) setTab(t);
+    if (params.get("company")) setCompany(params.get("company")!);
   }, []);
   useEffect(() => {
     const id = decodeURIComponent(location.hash.slice(1));
@@ -58,16 +82,16 @@ export default function Jobs() {
   }, [all]);
 
   const counts = useMemo(() => {
-    const c: Record<string, number> = { all: all.length };
-    for (const j of all) c[j.status] = (c[j.status] ?? 0) + 1;
+    const c: Record<string, number> = { all: 0 };
+    for (const j of all) { c[j.status] = (c[j.status] ?? 0) + 1; if (company || j.status !== "filtered") c.all++; }
     return c;
-  }, [all]);
+  }, [all, company]);
 
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const cutoff = days ? Date.now() - days * 864e5 : 0;
     const list = all.filter((j) =>
-      (tab === "all" || j.status === tab) &&
+      (tab === "all" ? !!company || j.status !== "filtered" : j.status === tab) &&
       (!needle || `${j.title} ${j.company} ${j.location ?? ""} ${j.summary ?? ""} ${(j.matched_skills ?? []).join(" ")}`.toLowerCase().includes(needle)) &&
       (minGrade === "F" || (j.grade ?? "F") <= minGrade) &&
       (!track || j.track === track) && (!source || j.source === source) && (!remoteOnly || j.remote) &&
@@ -82,7 +106,7 @@ export default function Jobs() {
       }
     };
     return [...list].sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
-  }, [all, tab, q, minGrade, track, source, remoteOnly, days, sort]);
+  }, [all, company, tab, q, minGrade, track, source, remoteOnly, days, sort]);
 
   const shown = rows.slice(0, limit);
   const pickedJobs = all.filter((j) => picked.has(j.id));
@@ -162,6 +186,7 @@ export default function Jobs() {
       </div>
       {adding && <AddJob onDone={async (msg) => { setAdding(false); setTab("new"); await reload(); flash(msg); }} />}
       {error && <div className="card err">Could not load jobs: {error}</div>}
+      {company && <div className="row" style={{ marginTop: 8 }}><span className="pill">Company: {company}</span><button className="link-inline" onClick={() => { setCompany(""); history.replaceState(null, "", "/jobs"); }}>Show all companies</button></div>}
 
       <div className="tabs">
         {TABS.map(([k, label]) => (
@@ -171,6 +196,7 @@ export default function Jobs() {
         ))}
       </div>
 
+      {TAB_HELP[tab] && <p className="small muted" style={{ margin: "4px 0" }}>{TAB_HELP[tab]}</p>}
       <div className="toolbar">
         <input placeholder="Search title, company, skill or place" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 2, minWidth: 200 }} />
         <select value={minGrade} onChange={(e) => setMinGrade(e.target.value)}>
@@ -208,7 +234,7 @@ export default function Jobs() {
             <tr>
               <th style={{ width: 28 }}><input type="checkbox" checked={allPicked} onChange={() => setPicked(allPicked ? new Set() : new Set(shown.map((j) => j.id)))} /></th>
               <Th k="score">Match</Th><Th k="title">Role</Th><Th k="company">Company</Th><Th k="location">Where</Th>
-              <Th k="posted">Posted</Th><Th k="source">Source</Th>{tab === "all" && <Th k="status">Status</Th>}<th></th>
+              <Th k="posted">Posted</Th><Th k="source">Source</Th>{(tab === "all" || company) && <Th k="status">Status</Th>}<th></th>
             </tr>
           </thead>
           <tbody>
@@ -224,17 +250,25 @@ export default function Jobs() {
                       {TRACK_LABEL[j.track ?? ""] ?? ""}{pay(j) ? ` · ${pay(j)}` : ""}{j.easy_apply ? " · Easy Apply" : ""}
                       {j.referral_names?.length ? " · referral possible" : ""}{j.tailored ? " · tailored" : ""}
                     </div>
+                    {j.status === "filtered" && <div className="small err">Filtered out: {j.filter_reason}</div>}
+                    {j.status === "pending" && <div className="small badge-wait">Awaiting score</div>}
                   </td>
                   <td>{j.company}</td>
                   <td className="small">{where(j)}</td>
                   <td className="small muted">{ago(j.posted_at ?? j.first_seen_at)}</td>
                   <td className="small">{SOURCE_LABEL[j.source] ?? j.source}</td>
-                  {tab === "all" && <td><span className="pill">{STATUS_LABEL[j.status] ?? j.status}</span></td>}
+                  {(tab === "all" || company) && <td><span className="pill">{STATUS_LABEL[j.status] ?? j.status}</span></td>}
                   <td onClick={(e) => e.stopPropagation()}><a href={j.apply_url || j.url} target="_blank" rel="noreferrer" title="Open the posting">Open ↗</a></td>
                 </tr>
                 {open === j.id && (
                   <tr className="detail"><td colSpan={9}>
                     <Detail j={j} busy={!!busy}
+                      onScore={async () => {
+                        setBusy(`Scoring ${j.title}…`);
+                        try { const r = await api<{ grade: string | null; score: number | null }>("/api/add-job", { jobId: j.id, url: j.apply_url || j.url }); await reload(); flash(`Scored ${r.grade ?? "?"} (${r.score ?? "no score"}). It's now in To review.`); }
+                        catch (e) { flash((e as Error).message.slice(0, 300)); }
+                        setBusy(null);
+                      }}
                       onApprove={() => approve([j])} onApplied={() => markApplied(j)} onDownload={() => download([j])}
                       onMove={(s, extra) => move([j], s, extra)} onLike={async () => { await supabase().from("jobs").update({ feedback: "good" }).eq("id", j.id); reload(); flash("Thanks. Future scoring leans toward jobs like this."); }} />
                   </td></tr>
@@ -257,8 +291,8 @@ export default function Jobs() {
   );
 }
 
-function Detail({ j, busy, onApprove, onApplied, onDownload, onMove, onLike }: {
-  j: J; busy: boolean; onApprove: () => void; onApplied: () => void; onDownload: () => void;
+function Detail({ j, busy, onScore, onApprove, onApplied, onDownload, onMove, onLike }: {
+  j: J; busy: boolean; onScore: () => void; onApprove: () => void; onApplied: () => void; onDownload: () => void;
   onMove: (status: string, extra?: Record<string, unknown>) => void; onLike: () => void;
 }) {
   const [desc, setDesc] = useState<string | null>(null);
@@ -267,7 +301,7 @@ function Detail({ j, busy, onApprove, onApplied, onDownload, onMove, onLike }: {
   return (
     <div className="detail-grid">
       <div>
-        <p style={{ marginTop: 0 }}>{j.summary}</p>
+        {j.summary && <p style={{ marginTop: 0 }}>{j.summary}</p>}
         {j.reasons?.length ? <ul className="small">{j.reasons.map((r) => <li key={r}>{r}</li>)}</ul> : null}
         <div className="small">
           <div><span className="ok">Matches:</span> {j.matched_skills?.join(", ") || "none listed"}</div>
@@ -276,8 +310,14 @@ function Detail({ j, busy, onApprove, onApplied, onDownload, onMove, onLike }: {
           {j.referral_names?.length ? <div><strong>Ask for a referral:</strong> {j.referral_names.join("; ")}</div> : null}
           <div className="muted">Found {ago(j.first_seen_at)} via {SOURCE_LABEL[j.source] ?? j.source}. Uses your {TRACK_LABEL[j.track ?? ""] ?? "default"} resume.</div>
         </div>
+        {(j.status === "filtered" || j.status === "pending") && (
+          <div className="card hint small" style={{ marginTop: 10 }}>
+            {j.status === "filtered" ? <>Filtered out because: <strong>{j.filter_reason}</strong>. If that's wrong, score it now.</> : <>Not scored yet. It will be scored in an upcoming scan, or now.</>}
+            <div style={{ marginTop: 6 }}><button className="primary" disabled={busy} onClick={onScore}>Score now</button></div>
+          </div>
+        )}
         <div className="row" style={{ marginTop: 12 }}>
-          {j.status !== "approved" && j.status !== "applied" && <button className="primary" disabled={busy} onClick={onApprove}>Approve and tailor</button>}
+          {j.status !== "approved" && j.status !== "applied" && j.status !== "filtered" && j.status !== "pending" && <button className="primary" disabled={busy} onClick={onApprove}>Approve and tailor</button>}
           {j.status === "approved" && <button disabled={busy} onClick={onApprove}>Re-tailor</button>}
           <a className="button" href={j.apply_url || j.url} target="_blank" rel="noreferrer">Open application ↗</a>
           {j.status !== "applied" ? <button onClick={onApplied}>I applied</button> : <button onClick={() => onMove("approved")}>Undo “I applied”</button>}

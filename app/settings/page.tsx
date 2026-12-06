@@ -162,6 +162,8 @@ export default function Settings() {
         <input type="number" value={s.scoreThreshold} onChange={(e) => up({ scoreThreshold: Number(e.target.value) })} />
         <label>Auto-approve jobs scoring at or above (blank = always ask me)</label>
         <input type="number" value={s.autoApproveThreshold ?? ""} onChange={(e) => up({ autoApproveThreshold: e.target.value ? Number(e.target.value) : null })} />
+        <label>Most jobs Claude scores per scan (the rest wait for the next scan, so a higher number costs more per scan)</label>
+        <input type="number" value={s.maxScoresPerScan} onChange={(e) => up({ maxScoresPerScan: Number(e.target.value) })} />
         <label>Most applications per day</label>
         <input type="number" value={s.dailyApplyCap} onChange={(e) => up({ dailyApplyCap: Number(e.target.value) })} />
         <label>Monthly budget for scraping and Claude, US dollars</label>

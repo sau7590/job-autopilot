@@ -46,8 +46,8 @@ async function main() {
     }
     const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
     const result = await runScan({
-      settings: u.settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, scorer,
-      apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
+      settings: u.settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, backlog: u.backlog, scorer,
+      apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
     });
     await saveScan(db, u.userId, result, u.settings.scoreThreshold);
     await recordWatchlistHealth(db, u.userId, result.logs).catch((e) => console.warn(`Watchlist health not saved: ${e.message}`));

@@ -9,7 +9,7 @@ async function main() {
   for (const u of await loadUsers(db)) {
     const since = new Date(Date.now() - 30 * 864e5).toISOString();
     const [{ data: jobs }, { data: apps }] = await Promise.all([
-      db.from("jobs").select("title, company, score, status, missing_skills").eq("user_id", u.userId).gte("first_seen_at", since),
+      db.from("jobs").select("title, company, score, status, missing_skills").eq("user_id", u.userId).not("status", "in", "(filtered,pending)").gte("first_seen_at", since),
       db.from("applications").select("title, stage").eq("user_id", u.userId),
     ]);
     if (!jobs?.length) continue;

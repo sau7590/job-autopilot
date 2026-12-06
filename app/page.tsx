@@ -14,7 +14,7 @@ type App = { stage: string; applied_at: string; confirmed_at: string | null; fol
 
 export default function Home() {
   const runs = useData(() => supabase().from("scan_runs").select("*").order("started_at", { ascending: false }).limit(8));
-  const jobs = useData(() => supabase().from("jobs").select("id,title,company,score,grade,status,first_seen_at,remote,location").neq("status", "archived").order("score", { ascending: false }).limit(2000));
+  const jobs = useData(() => supabase().from("jobs").select("id,title,company,score,grade,status,first_seen_at,remote,location").in("status", ["new", "approved", "applied", "snoozed", "skipped"]).order("score", { ascending: false, nullsFirst: false }).limit(1000));
   const apps = useData(() => supabase().from("applications").select("stage, applied_at, confirmed_at, follow_up_on"));
   const [settings, setSettings] = useState<SearchSettings>(DEFAULT_SETTINGS);
   useEffect(() => { supabase().from("profiles").select("settings").single().then(({ data }) => data && setSettings({ ...DEFAULT_SETTINGS, ...(data.settings ?? {}) })); }, []);

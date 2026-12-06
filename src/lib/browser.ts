@@ -54,3 +54,16 @@ export function saveBlob(blob: Blob, name: string) {
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+
+/** Reads every row of a query in pages of 1000 (Supabase returns at most 1000 rows per request). */
+export async function selectAll<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>, max = 20000): Promise<{ data: T[]; error: unknown }> {
+  const out: T[] = [];
+  for (let from = 0; from < max; from += 1000) {
+    const { data: raw, error } = await page(from, Math.min(from + 999, max - 1));
+    if (error) return { data: out, error };
+    const data = raw as T[] | null;
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return { data: out, error: null };
+}
