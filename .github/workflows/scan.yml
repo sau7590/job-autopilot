@@ -20,5 +20,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: ${{ secrets.CLAUDE_MODEL }}
+          SCORER_MODEL: ${{ secrets.SCORER_MODEL }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           FORCE_SCAN: ${{ inputs.force && '1' || '' }}

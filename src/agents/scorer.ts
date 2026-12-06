@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { Job, ScoreResult, Track } from "@/lib/types";
+import { fallbackParams } from "@/lib/claude";
 
 export const ScoreSchema = z.object({
   score: z.number().int().min(0).max(100),
@@ -75,15 +76,14 @@ export class Scorer {
   constructor(
     private ctx: ScorerContext,
     private client: Anthropic = new Anthropic(),
-    private model = process.env.SCORER_MODEL ?? "claude-opus-5-5",
+    private model = process.env.SCORER_MODEL || "claude-opus-5-5",
   ) {}
 
   async score(job: Job): Promise<ScoreResult | null> {
     const response = await this.client.beta.messages.parse({
       model: this.model,
       max_tokens: 4000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...fallbackParams(this.model),
       output_config: { effort: "low", format: betaZodOutputFormat(ScoreSchema) },
       system: [{ type: "text", text: buildSystemPrompt(this.ctx), cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: buildJobPrompt(job) }],

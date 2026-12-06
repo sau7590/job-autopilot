@@ -4,16 +4,21 @@ import type { z } from "zod";
 
 export type ClaudeClient = Pick<Anthropic, "beta">;
 
+/** Server-side refusal fallbacks exist for Opus 5.5, Sonnet 5.5 and Fable models; Haiku has none, so send nothing there. */
+export function fallbackParams(model: string) {
+  return /haiku/.test(model) ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const };
+}
+
 /** One structured-output call. Returns null on refusal or unparseable output. */
 export async function structured<S extends z.ZodType>(
   client: ClaudeClient,
   opts: { schema: S; system: string; user: string; effort?: "low" | "medium" | "high"; model?: string; maxTokens?: number },
 ): Promise<z.infer<S> | null> {
+  const model = opts.model || process.env.CLAUDE_MODEL || "claude-opus-5-5";
   const response = await client.beta.messages.parse({
-    model: opts.model ?? process.env.CLAUDE_MODEL ?? "claude-opus-5-5",
+    model,
     max_tokens: opts.maxTokens ?? 8000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
+    ...fallbackParams(model),
     output_config: { effort: opts.effort ?? "medium", format: betaZodOutputFormat(opts.schema) },
     system: [{ type: "text", text: opts.system, cache_control: { type: "ephemeral" } }],
     messages: [{ role: "user", content: opts.user }],

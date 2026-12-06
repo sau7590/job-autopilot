@@ -32,3 +32,11 @@ describe("match scorer", () => {
     expect(await new Scorer(ctx, fake("refusal", null)).score(job)).toBeNull();
   });
 });
+
+import { fallbackParams } from "@/lib/claude";
+describe("model options", () => {
+  it("sends refusal fallbacks except on Haiku", () => {
+    expect(fallbackParams("claude-haiku-5-5")).toEqual({});
+    expect(fallbackParams("claude-sonnet-5-5")).toMatchObject({ fallbacks: "default" });
+  });
+});
