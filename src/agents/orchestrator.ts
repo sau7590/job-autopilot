@@ -28,6 +28,9 @@ export interface ScanResult {
   dropped: Record<string, number>;
   scored: (ScoreResult & { job: Job; referrals: Connection[] })[];
   autoApproved: string[];
+  /** Jobs sent to Claude, and the errors seen when scoring failed (first few, de-duplicated). */
+  scoreAttempts: number;
+  scoreErrors: { count: number; samples: string[] };
 }
 
 export interface ScanDeps {
@@ -119,8 +122,11 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
 
   // Score freshest first, and only up to the per-scan budget.
   const queue = [...kept].sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? "")).slice(0, deps.maxScoresPerScan ?? 150);
+  const errors: string[] = [];
   const scoredRaw = await pool(queue, deps.concurrency ?? 8, async (job) => {
-    const [r] = await timed(() => deps.scorer.score(job));
+    const [r, , error] = await timed(() => deps.scorer.score(job));
+    if (error) errors.push(error);
+    else if (!r) errors.push("Claude declined or returned no parseable score");
     return r ? { r, job } : null;
   });
 
@@ -146,5 +152,7 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
     dropped: droppedCounts,
     scored,
     autoApproved,
+    scoreAttempts: queue.length,
+    scoreErrors: { count: errors.length, samples: [...new Set(errors.map((e) => e.slice(0, 300)))].slice(0, 5) },
   };
 }

@@ -5,11 +5,11 @@ import type { Job, ScoreResult, Track } from "@/lib/types";
 import { fallbackParams } from "@/lib/claude";
 
 export const ScoreSchema = z.object({
-  score: z.number().int().min(0).max(100),
+  score: z.number().describe("0 to 100"),
   track: z.enum(["fde", "ai_manager", "genai_architect"]),
-  reasons: z.array(z.string()).max(4),
-  matched_skills: z.array(z.string()).max(10),
-  missing_skills: z.array(z.string()).max(8),
+  reasons: z.array(z.string()).describe("Up to 4"),
+  matched_skills: z.array(z.string()).describe("Up to 10"),
+  missing_skills: z.array(z.string()).describe("Up to 8"),
   seniority_fit: z.enum(["under", "match", "over"]),
   work_auth_flag: z.boolean(),
   summary: z.string(),
@@ -90,14 +90,16 @@ export class Scorer {
     });
     if (response.stop_reason === "refusal" || !response.parsed_output) return null;
     const o = response.parsed_output;
+    // Constraints are enforced here, not in the schema, so a slightly long list never fails the parse.
+    const score = Math.max(0, Math.min(100, Math.round(o.score)));
     return {
       jobId: job.id,
-      score: o.score,
-      grade: gradeFor(o.score),
+      score,
+      grade: gradeFor(score),
       track: o.track,
-      reasons: o.reasons,
-      matchedSkills: o.matched_skills,
-      missingSkills: o.missing_skills,
+      reasons: o.reasons.slice(0, 4),
+      matchedSkills: o.matched_skills.slice(0, 10),
+      missingSkills: o.missing_skills.slice(0, 8),
       seniorityFit: o.seniority_fit,
       workAuthFlag: o.work_auth_flag,
       summary: o.summary,

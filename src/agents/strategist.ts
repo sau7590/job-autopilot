@@ -6,7 +6,7 @@ export const StrategySchema = z.object({
     kind: z.enum(["title", "company", "track", "keyword"]),
     value: z.string(),
     rationale: z.string().describe("One sentence citing the stats or market signal behind it"),
-  })).max(10),
+  })).describe("At most 10"),
 });
 
 export interface StrategyStats {

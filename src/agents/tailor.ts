@@ -5,7 +5,7 @@ import type { Job } from "@/lib/types";
 export const TailorSchema = z.object({
   headline: z.string(),
   summary: z.string().describe("3-4 sentence professional summary aimed at this role"),
-  bullets: z.array(z.object({ text: z.string(), source_quote: z.string().describe("Exact phrase from the resume this bullet is based on") })).max(8),
+  bullets: z.array(z.object({ text: z.string(), source_quote: z.string().describe("Exact phrase from the resume this bullet is based on") })).describe("Up to 8"),
   cover_note: z.string().describe("Under 180 words"),
   answers: z.array(z.object({ question: z.string(), answer: z.string() })).describe("Answers to common application questions"),
   keywords_used: z.array(z.string()),

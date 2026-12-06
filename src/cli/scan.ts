@@ -7,8 +7,26 @@ import { runScan } from "@/agents/orchestrator";
 import { Scorer } from "@/agents/scorer";
 import { loadUsers, saveScan, serviceClient } from "@/lib/store";
 
+function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
+  console.log(`\n=== user ${userId} ===`);
+  console.log(`fetched ${r.fetched} | after dedupe ${r.afterDedupe} | new ${r.newJobs} | passed filters ${r.passedRules} | sent to Claude ${r.scoreAttempts} | scored ${r.scored.length} | A ${r.scored.filter((s) => s.grade === "A").length} | B ${r.scored.filter((s) => s.grade === "B").length}`);
+  console.log("filtered out:", JSON.stringify(r.dropped));
+  const bySource = new Map<string, { ok: number; fail: number; jobs: number; errors: Set<string> }>();
+  for (const l of r.logs) {
+    const e = bySource.get(l.source) ?? { ok: 0, fail: 0, jobs: 0, errors: new Set<string>() };
+    if (l.ok) e.ok++; else { e.fail++; if (l.error) e.errors.add(l.error.slice(0, 200)); }
+    e.jobs += l.count;
+    bySource.set(l.source, e);
+  }
+  for (const [src, e] of bySource) console.log(`source ${src}: ${e.ok} ok, ${e.fail} failed, ${e.jobs} jobs${e.errors.size ? ` | errors: ${[...e.errors].slice(0, 3).join(" || ")}` : ""}`);
+  if (!process.env.APIFY_TOKEN) console.log("::warning::APIFY_TOKEN is not set, so LinkedIn jobs, hiring posts and Workday career sites were skipped");
+  if (r.scoreErrors.count) console.log(`::warning::${r.scoreErrors.count} Claude scoring calls failed: ${r.scoreErrors.samples.join(" || ")}`);
+}
+
 async function main() {
   const db = serviceClient();
+  const failures: string[] = [];
+  console.log(`models: scorer ${process.env.SCORER_MODEL || "claude-opus-5-5 (default)"}, writer ${process.env.CLAUDE_MODEL || "claude-opus-5-5 (default)"}; Anthropic key ${process.env.ANTHROPIC_API_KEY ? "set" : "MISSING"}; Apify token ${process.env.APIFY_TOKEN ? "set" : "MISSING"}`);
   const users = await loadUsers(db);
   for (const u of users) {
     const { data: last } = await db.from("scan_runs").select("started_at").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(1);
@@ -18,7 +36,7 @@ async function main() {
       continue;
     }
     if (!Object.keys(u.resumes).length) {
-      console.log(`skip ${u.userId}: no resume uploaded yet`);
+      console.log(`::warning::skip ${u.userId}: no resume saved yet (upload one in Settings)`);
       continue;
     }
     const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
@@ -27,8 +45,11 @@ async function main() {
       apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
     });
     await saveScan(db, u.userId, result, u.settings.scoreThreshold);
-    console.log(`user ${u.userId}: fetched ${result.fetched}, new ${result.newJobs}, scored ${result.scored.length}, A-grade ${result.scored.filter((s) => s.grade === "A").length}`);
+    report(u.userId, result);
+    if (result.scoreAttempts > 0 && result.scored.length === 0) failures.push(`user ${u.userId}: all ${result.scoreAttempts} Claude scoring calls failed`);
   }
+  if (!users.length) console.log("::warning::No user profiles found. Sign in to the portal and open Settings once.");
+  if (failures.length) throw new Error(failures.join("; "));
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
