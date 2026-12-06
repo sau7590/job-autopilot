@@ -24,22 +24,42 @@ export function pick(item: Item, ...keys: string[]): string | undefined {
   return undefined;
 }
 
+/**
+ * Starts an Actor run, waits for it to finish, and returns its dataset items.
+ * Uses the async run API (not run-sync), because run-sync gives up with a 408 after 300 seconds.
+ */
 export async function runActor(
   actor: string,
   input: unknown,
   token: string,
   fetcher: Fetcher = fetch,
   timeoutSecs = 240,
+  pollMs = 10_000,
 ): Promise<Item[]> {
-  const url = `https://api.apify.com/v2/acts/${actor}/run-sync-get-dataset-items?timeout=${timeoutSecs}&clean=true`;
-  const res = await fetcher(url, {
+  const auth = { authorization: `Bearer ${token}` };
+  const start = await fetcher(`https://api.apify.com/v2/acts/${actor}/runs?timeout=${timeoutSecs}`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    headers: { "content-type": "application/json", ...auth },
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`Apify ${actor} failed: ${res.status}`);
-  return (await res.json()) as Item[];
+  if (!start.ok) throw new Error(`Apify ${actor} failed to start: ${start.status}`);
+  let run = ((await start.json()) as { data: ApifyRun }).data;
+  const deadline = Date.now() + (timeoutSecs + 60) * 1000;
+  while (!["SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"].includes(run.status)) {
+    if (Date.now() > deadline) throw new Error(`Apify ${actor} still ${run.status} after ${timeoutSecs}s`);
+    await new Promise((r) => setTimeout(r, pollMs));
+    const res = await fetcher(`https://api.apify.com/v2/actor-runs/${run.id}`, { headers: auth });
+    if (!res.ok) throw new Error(`Apify ${actor} status check failed: ${res.status}`);
+    run = ((await res.json()) as { data: ApifyRun }).data;
+  }
+  // A run that timed out still keeps what it collected, so use it; only a hard failure is an error.
+  if (run.status === "FAILED" || run.status === "ABORTED") throw new Error(`Apify ${actor} run ${run.status.toLowerCase()}`);
+  const items = await fetcher(`https://api.apify.com/v2/datasets/${run.defaultDatasetId}/items?clean=true&format=json`, { headers: auth });
+  if (!items.ok) throw new Error(`Apify ${actor} results failed: ${items.status}`);
+  return (await items.json()) as Item[];
 }
+
+interface ApifyRun { id: string; status: string; defaultDatasetId: string }
 
 /** Builds LinkedIn job search inputs: one search per title x location (remote counts as a location). */
 export function linkedinJobsInput(settings: SearchSettings, perSearch = 50) {

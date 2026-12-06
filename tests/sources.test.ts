@@ -60,3 +60,26 @@ describe("career page agent", () => {
     expect(mapCareerPageJob({ title: "x" })).toBeNull();
   });
 });
+
+import { runActor } from "@/agents/sources/apify";
+describe("runActor", () => {
+  it("starts a run, polls until it finishes, then reads the dataset", async () => {
+    const calls: string[] = [];
+    const replies = [
+      { data: { id: "r1", status: "RUNNING", defaultDatasetId: "d1" } },
+      { data: { id: "r1", status: "TIMED-OUT", defaultDatasetId: "d1" } },
+      [{ title: "Staff AI Engineer" }],
+    ];
+    const fetcher = (async (url: string) => { calls.push(url); return new Response(JSON.stringify(replies.shift())); }) as typeof fetch;
+    const items = await runActor("a~b", {}, "t", fetcher, 60, 1);
+    expect(items).toEqual([{ title: "Staff AI Engineer" }]);
+    expect(calls[0]).toContain("/acts/a~b/runs?timeout=60");
+    expect(calls[1]).toContain("/actor-runs/r1");
+    expect(calls[2]).toContain("/datasets/d1/items");
+  });
+
+  it("throws when the run fails", async () => {
+    const fetcher = (async () => new Response(JSON.stringify({ data: { id: "r", status: "FAILED", defaultDatasetId: "d" } }))) as typeof fetch;
+    await expect(runActor("a~b", {}, "t", fetcher, 60, 1)).rejects.toThrow(/failed/);
+  });
+});
