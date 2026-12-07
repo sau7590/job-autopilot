@@ -16,7 +16,7 @@ describe("orchestrator end to end (sample data, no network, no LLM)", () => {
     connections: parseConnectionsCsv(fixture("Connections.csv")),
     seenIds: new Set<string>(["lever:beta:abc-1"]),
     scorer: { score: async (job: { id: string; title: string }) => ({
-      jobId: job.id, score: job.title.includes("Forward") ? 84 : 60, grade: "B" as const, track: "fde" as const, reasons: [], matchedSkills: [],
+      jobId: job.id, score: job.title.includes("Forward") ? 84 : 60, fdeScore: job.title.includes("Forward") ? 84 : 60, managerScore: 40, track: "fde" as const, matchedSkills: [],
       missingSkills: [], seniorityFit: "match" as const, workAuthFlag: false, summary: "" }) },
     fetcher: fakeFetch({ "boards/acme": fixture("greenhouse.json"), "postings/beta": fixture("lever.json"), "job-board/gamma": fixture("ashby.json") }),
     now: new Date("2026-12-05T00:00:00Z"),
@@ -34,8 +34,8 @@ describe("orchestrator end to end (sample data, no network, no LLM)", () => {
     expect(r.scored.every((x) => x.job.ruleId === "watchlist")).toBe(true);
     const fde = r.scored.find((s) => s.job.title.startsWith("Forward"))!;
     expect(fde.referrals.map((c) => c.firstName)).toEqual(["Priya"]);
-    expect(fde.score).toBe(92); // 84 + 5 referral + 3 fresh
-    expect(r.autoApproved).toEqual([fde.jobId]);
+    expect(fde.score).toBe(84); // Claude's score only; the referral is shown beside it
+    expect(r.autoApproved).toEqual([]); // threshold 85
   });
 
   it("respects the per-scan scoring budget", async () => {

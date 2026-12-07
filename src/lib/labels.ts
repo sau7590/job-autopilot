@@ -11,3 +11,9 @@ export function ruleLabel(rule: string | null): string {
   return ({ watchlist: "Companies we watch", career_sites: "Career sites", "posts:connections": "Your connections' posts", "posts:public": "Public hiring posts",
     "alert:linkedin": "LinkedIn alert email", "alert:indeed": "Indeed alert email", capture: "Saved from your search", manual: "Added by you" } as Record<string, string>)[rule] ?? rule;
 }
+
+/** Colour band for a 0-100 score (only the colour; the number is what's shown). */
+export const scoreClass = (score: number | null | undefined) =>
+  score == null ? "grade-F" : score >= 85 ? "grade-A" : score >= 70 ? "grade-B" : score >= 55 ? "grade-C" : "grade-F";
+
+export const TRACK_LABEL: Record<string, string> = { fde: "FDE", ai_manager: "AI Manager", genai_architect: "FDE" };

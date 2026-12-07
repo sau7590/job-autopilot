@@ -21,8 +21,21 @@ export interface UserContext {
   watchlist: WatchCompany[];
   connections: Connection[];
   seenIds: Set<string>;
+  knownIds: Set<string>;
   backlog: Job[];
   feedback: { title: string; company: string; verdict: "good" | "bad"; note?: string }[];
+}
+
+/** Every row of a query: Supabase returns at most 1,000 rows per request, so read it in pages. */
+export async function pageAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, max = 100000): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; from < max; from += 1000) {
+    const { data, error } = await page(from, from + 999);
+    if (error) throw error;
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
 }
 
 export async function loadUsers(db: SupabaseClient): Promise<UserContext[]> {
@@ -30,11 +43,15 @@ export async function loadUsers(db: SupabaseClient): Promise<UserContext[]> {
   if (error) throw error;
   const out: UserContext[] = [];
   for (const p of profiles ?? []) {
-    const [wl, conns, seen, fb, pend] = await Promise.all([
-      db.from("watchlist").select("id, name, ats, slug, tracks").eq("user_id", p.user_id).eq("enabled", true),
-      db.from("connections").select("first_name, last_name, url, company, position").eq("user_id", p.user_id),
+    const since60 = new Date(Date.now() - 60 * 864e5).toISOString();
+    const [wl, conns, seen, known, fb, pend] = await Promise.all([
+      pageAll((a, b) => db.from("watchlist").select("id, name, ats, slug, tracks").eq("user_id", p.user_id).eq("enabled", true).order("id").range(a, b)),
+      pageAll<{ first_name: string; last_name: string; url: string; company: string; position: string }>((a, b) =>
+        db.from("connections").select("first_name, last_name, url, company, position").eq("user_id", p.user_id).order("url").range(a, b)),
       // Filtered and not-yet-scored jobs are not "seen": they are looked at again, so loosened filters take effect.
-      db.from("jobs").select("id").eq("user_id", p.user_id).not("status", "in", "(filtered,pending)").gte("first_seen_at", new Date(Date.now() - 60 * 864e5).toISOString()).limit(20000),
+      pageAll<{ id: string }>((a, b) => db.from("jobs").select("id").eq("user_id", p.user_id).not("status", "in", "(filtered,pending)").gte("first_seen_at", since60).order("id").range(a, b)),
+      // Every job stored at all, so the funnel's "new" counts only jobs never seen before.
+      pageAll<{ id: string }>((a, b) => db.from("jobs").select("id").eq("user_id", p.user_id).order("id").range(a, b)),
       db.from("jobs").select("title, company, feedback, feedback_note").eq("user_id", p.user_id).not("feedback", "is", null).order("status_at", { ascending: false }).limit(20),
       db.from("jobs").select("*").eq("user_id", p.user_id).eq("status", "pending").gte("first_seen_at", new Date(Date.now() - 21 * 864e5).toISOString()).limit(1000),
     ]);
@@ -43,9 +60,10 @@ export async function loadUsers(db: SupabaseClient): Promise<UserContext[]> {
       settings: withApifyBudget({ ...DEFAULT_SETTINGS, ...(p.settings ?? {}), sources: { ...DEFAULT_SETTINGS.sources, ...(p.settings?.sources ?? {}) } }, p.settings),
       resumes: p.resumes ?? {},
       preferences: p.preferences ?? "",
-      watchlist: await healWatchlist(db, (wl.data ?? []) as (WatchCompany & { id: number })[]),
-      connections: (conns.data ?? []).map((c) => ({ firstName: c.first_name, lastName: c.last_name, url: c.url, company: c.company, position: c.position })),
-      seenIds: new Set((seen.data ?? []).map((r) => r.id)),
+      watchlist: await healWatchlist(db, wl as (WatchCompany & { id: number })[]),
+      connections: conns.map((c) => ({ firstName: c.first_name, lastName: c.last_name, url: c.url, company: c.company, position: c.position })),
+      seenIds: new Set(seen.map((r) => r.id)),
+      knownIds: new Set(known.map((r) => r.id)),
       backlog: (pend.data ?? []).map(rowToJob),
       feedback: (fb.data ?? []).map((r) => ({ title: r.title, company: r.company, verdict: r.feedback, note: r.feedback_note ?? undefined })),
     });
@@ -94,7 +112,8 @@ export function jobRow(userId: string, j: Job) {
   return {
     user_id: userId, id: j.id, source: j.source, title: j.title, company: j.company, location: j.location, remote: j.remote,
     url: j.url, apply_url: j.applyUrl, description: j.description.slice(0, 20000), posted_at: j.postedAt ?? null,
-    salary_min: j.salaryMin ?? null, salary_max: j.salaryMax ?? null, ats: j.ats ?? null, easy_apply: j.easyApply ?? null,
+    // Whole dollars: some boards give hourly pay with cents ("50.48"), and the columns are integers.
+    salary_min: j.salaryMin != null ? Math.round(j.salaryMin) : null, salary_max: j.salaryMax != null ? Math.round(j.salaryMax) : null, ats: j.ats ?? null, easy_apply: j.easyApply ?? null,
     employment_type: j.employmentType ?? null, rule_id: j.ruleId ?? null,
   };
 }
@@ -110,7 +129,7 @@ export interface ScanMeta {
 export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult, threshold: number, meta?: ScanMeta) {
   const rows = r.scored.map((s) => ({
     ...jobRow(userId, s.job),
-    score: s.score, grade: s.grade, track: s.track, reasons: s.reasons, matched_skills: s.matchedSkills,
+    score: s.score, grade: null, fde_score: s.fdeScore, manager_score: s.managerScore, track: s.track, reasons: [], matched_skills: s.matchedSkills,
     missing_skills: s.missingSkills, seniority_fit: s.seniorityFit, work_auth_flag: s.workAuthFlag, summary: s.summary,
     referral_names: s.referrals.map((c) => `${c.firstName} ${c.lastName} (${c.position})`),
     status: r.autoApproved.includes(s.jobId) ? "approved" : s.score >= threshold ? "new" : "archived",

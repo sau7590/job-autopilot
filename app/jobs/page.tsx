@@ -5,11 +5,12 @@ import { useData } from "@/ui/hooks";
 import { ago } from "@/ui/Shell";
 import type { Tailored } from "@/agents/tailor";
 import { STATUS_LABEL as EASY_LABEL, easyApplyStatus } from "@/lib/easyApply";
+import { scoreClass, TRACK_LABEL } from "@/lib/labels";
 
 type J = {
   id: string; title: string; company: string; location: string | null; remote: boolean | null; url: string; apply_url: string | null; source: string;
   easy_apply: boolean | null; posted_at: string | null; first_seen_at: string; salary_min: number | null; salary_max: number | null; score: number | null;
-  grade: string | null; track: string | null; reasons: string[] | null; matched_skills: string[] | null; missing_skills: string[] | null;
+  fde_score: number | null; manager_score: number | null; track: string | null; reasons: string[] | null; matched_skills: string[] | null; missing_skills: string[] | null;
   work_auth_flag: boolean | null; summary: string | null; referral_names: string[] | null; status: string; status_at: string | null;
   feedback: string | null; tailored: Tailored | null; filter_reason?: string | null; easy_apply_source?: string | null;
 };
@@ -17,7 +18,7 @@ type J = {
 const easyLabel = (j: J) => { const k = easyApplyStatus(j); return k === "confirmed" || k === "likely" ? ` · ${EASY_LABEL[k]}` : ""; };
 type SortKey = "score" | "title" | "company" | "location" | "posted" | "found" | "source" | "status";
 
-const COLS = "id,title,company,location,remote,url,apply_url,source,easy_apply,posted_at,first_seen_at,salary_min,salary_max,score,grade,track,reasons,matched_skills,missing_skills,work_auth_flag,summary,referral_names,status,status_at,feedback,tailored";
+const COLS = "id,title,company,location,remote,url,apply_url,source,easy_apply,posted_at,first_seen_at,salary_min,salary_max,score,fde_score,manager_score,track,reasons,matched_skills,missing_skills,work_auth_flag,summary,referral_names,status,status_at,feedback,tailored";
 const TABS = [
   ["new", "To review"], ["approved", "Approved"], ["applied", "Applied"], ["pending", "Awaiting score"], ["snoozed", "Snoozed"], ["skipped", "Skipped"],
   ["archived", "Low score"], ["filtered", "Filtered out"], ["all", "All"],
@@ -31,7 +32,7 @@ const STATUS_LABEL: Record<string, string> = Object.fromEntries(TABS);
 const SOURCE_LABEL: Record<string, string> = {
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", career_pages: "Career site", linkedin_jobs: "LinkedIn job", linkedin_posts: "LinkedIn post", indeed: "Indeed", manual: "Added by you",
 };
-const TRACK_LABEL: Record<string, string> = { fde: "FDE", ai_manager: "AI Manager", genai_architect: "GenAI Architect" };
+
 const money = (n: number | null) => (n ? `$${Math.round(n / 1000)}k` : "");
 const pay = (j: J) => (j.salary_min || j.salary_max ? `${money(j.salary_min)}${j.salary_max ? `–${money(j.salary_max)}` : ""}` : "");
 const where = (j: J) => [j.remote ? "Remote" : "", j.location ?? ""].filter(Boolean).join(" · ") || "Not stated";
@@ -59,7 +60,7 @@ export default function Jobs() {
   }, [data, filteredQ.data, company]);
   const [tab, setTab] = useState<string>("new");
   const [q, setQ] = useState("");
-  const [minGrade, setMinGrade] = useState("F");
+  const [minScore, setMinScore] = useState(0);
   const [track, setTrack] = useState("");
   const [source, setSource] = useState("");
   const [remoteOnly, setRemoteOnly] = useState(false);
@@ -99,7 +100,7 @@ export default function Jobs() {
     const list = all.filter((j) =>
       (tab === "all" ? !!company || j.status !== "filtered" : j.status === tab) &&
       (!needle || `${j.title} ${j.company} ${j.location ?? ""} ${j.summary ?? ""} ${(j.matched_skills ?? []).join(" ")}`.toLowerCase().includes(needle)) &&
-      (minGrade === "F" || (j.grade ?? "F") <= minGrade) &&
+      (!minScore || (j.score ?? 0) >= minScore) &&
       (!track || j.track === track) && (!source || j.source === source) && (!remoteOnly || j.remote) && (!easyOnly || ["confirmed", "likely"].includes(easyApplyStatus(j))) &&
       (!cutoff || new Date(j.posted_at ?? j.first_seen_at).getTime() >= cutoff));
     const val = (j: J): string | number => {
@@ -112,7 +113,7 @@ export default function Jobs() {
       }
     };
     return [...list].sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
-  }, [all, company, tab, q, minGrade, track, source, remoteOnly, easyOnly, days, sort]);
+  }, [all, company, tab, q, minScore, track, source, remoteOnly, easyOnly, days, sort]);
 
   const shown = rows.slice(0, limit);
   const pickedJobs = all.filter((j) => picked.has(j.id));
@@ -205,8 +206,8 @@ export default function Jobs() {
       {TAB_HELP[tab] && <p className="small muted" style={{ margin: "4px 0" }}>{TAB_HELP[tab]}</p>}
       <div className="toolbar">
         <input placeholder="Search title, company, skill or place" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 2, minWidth: 200 }} />
-        <select value={minGrade} onChange={(e) => setMinGrade(e.target.value)}>
-          <option value="F">Any grade</option><option value="A">A only</option><option value="B">B and up</option><option value="C">C and up</option>
+        <select value={minScore} onChange={(e) => setMinScore(Number(e.target.value))}>
+          <option value={0}>Any score</option><option value={85}>85 and up</option><option value={70}>70 and up</option><option value={55}>55 and up</option>
         </select>
         <select value={track} onChange={(e) => setTrack(e.target.value)}>
           <option value="">Any resume</option>{Object.entries(TRACK_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -251,7 +252,7 @@ export default function Jobs() {
               <Fragment key={j.id}>
                 <tr id={`job-${j.id}`} className={`job-row${open === j.id ? " open" : ""}`} onClick={() => setOpen(open === j.id ? null : j.id)}>
                   <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={picked.has(j.id)} onChange={() => togglePick(j.id)} /></td>
-                  <td><span className={`pill grade-${j.grade ?? "F"}`}>{j.grade ?? "?"} {j.score ?? ""}</span></td>
+                  <td><span className={`pill ${scoreClass(j.score)}`}>{j.score ?? "?"}</span></td>
                   <td>
                     <strong>{j.title}</strong>
                     <div className="small muted">
@@ -273,7 +274,7 @@ export default function Jobs() {
                     <Detail j={j} busy={!!busy}
                       onScore={async () => {
                         setBusy(`Scoring ${j.title}…`);
-                        try { const r = await api<{ grade: string | null; score: number | null }>("/api/add-job", { jobId: j.id, url: j.apply_url || j.url }); await reload(); flash(`Scored ${r.grade ?? "?"} (${r.score ?? "no score"}). It's now in To review.`); }
+                        try { const r = await api<{ score: number | null }>("/api/add-job", { jobId: j.id, url: j.apply_url || j.url }); await reload(); flash(`Scored ${r.score ?? "?"}. It's now in To review.`); }
                         catch (e) { flash((e as Error).message.slice(0, 300)); }
                         setBusy(null);
                       }}
@@ -310,7 +311,7 @@ function Detail({ j, busy, onScore, onApprove, onApplied, onDownload, onMove, on
     <div className="detail-grid">
       <div>
         {j.summary && <p style={{ marginTop: 0 }}>{j.summary}</p>}
-        {j.reasons?.length ? <ul className="small">{j.reasons.map((r) => <li key={r}>{r}</li>)}</ul> : null}
+        {j.fde_score != null && <div className="small">FDE resume <b>{j.fde_score}</b> · AI Manager resume <b>{j.manager_score}</b></div>}
         <div className="small">
           <div><span className="ok">Matches:</span> {j.matched_skills?.join(", ") || "none listed"}</div>
           <div><span className="muted">Gaps:</span> {j.missing_skills?.join(", ") || "none"}</div>
@@ -383,8 +384,8 @@ function AddJob({ onDone }: { onDone: (msg: string) => void }) {
   const submit = async () => {
     setState("Reading and scoring…");
     try {
-      const r = await api<{ title: string; company: string; grade: string | null; score: number | null }>("/api/add-job", { url, text });
-      onDone(`Added “${r.title}” at ${r.company}${r.grade ? `, graded ${r.grade} (${r.score})` : ""}. It's in To review.`);
+      const r = await api<{ title: string; company: string; score: number | null }>("/api/add-job", { url, text });
+      onDone(`Added “${r.title}” at ${r.company}${r.score != null ? `, scored ${r.score}` : ""}. It's in To review.`);
     } catch (e) { setState((e as Error).message.slice(0, 300)); }
   };
   return (
@@ -403,11 +404,11 @@ function AddJob({ onDone }: { onDone: (msg: string) => void }) {
 
 /** Saves jobs as a CSV file that opens in Excel or Google Sheets. */
 function exportCsv(jobs: J[]) {
-  const head = ["Grade", "Score", "Title", "Company", "Where", "Remote", "Posted", "Found", "Source", "Status", "Resume", "Salary", "Matches", "Gaps", "Referrals", "Summary", "Tailored", "Posting link", "Apply link"];
+  const head = ["Score", "Title", "Company", "Where", "Remote", "Posted", "Found", "Source", "Status", "Resume", "Salary", "Matches", "Gaps", "Referrals", "Summary", "Tailored", "Posting link", "Apply link"];
   const cell = (v: unknown) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const day = (s: string | null) => (s ? new Date(s).toISOString().slice(0, 10) : "");
   const lines = jobs.map((j) => [
-    j.grade, j.score, j.title, j.company, j.location, j.remote ? "yes" : "no", day(j.posted_at), day(j.first_seen_at), SOURCE_LABEL[j.source] ?? j.source,
+    j.score, j.title, j.company, j.location, j.remote ? "yes" : "no", day(j.posted_at), day(j.first_seen_at), SOURCE_LABEL[j.source] ?? j.source,
     STATUS_LABEL[j.status] ?? j.status, TRACK_LABEL[j.track ?? ""] ?? "", pay(j), (j.matched_skills ?? []).join("; "), (j.missing_skills ?? []).join("; "),
     (j.referral_names ?? []).join("; "), j.summary, j.tailored ? "yes" : "no", j.url, j.apply_url ?? j.url,
   ].map(cell).join(","));

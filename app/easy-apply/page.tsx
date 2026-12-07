@@ -12,14 +12,15 @@ import { DEFAULT_PACE } from "@/lib/pace";
 import { DEFAULT_AUTO } from "@/lib/autoApply";
 import type { ApplyPace, AutoApply, EasyApplySearch, SearchSettings } from "@/lib/types";
 import type { Tailored } from "@/agents/tailor";
+import { scoreClass } from "@/lib/labels";
 
 type J = {
   id: string; title: string; company: string; location: string | null; remote: boolean | null; url: string; source: string;
-  easy_apply: boolean | null; easy_apply_source?: string | null; posted_at: string | null; first_seen_at: string; score: number | null; grade: string | null;
+  easy_apply: boolean | null; easy_apply_source?: string | null; posted_at: string | null; first_seen_at: string; score: number | null;
   track: string | null; summary: string | null; matched_skills: string[] | null; missing_skills: string[] | null; work_auth_flag: boolean | null;
   status: string; status_at: string | null; tailored: Tailored | null;
 };
-const COLS = "id,title,company,location,remote,url,source,easy_apply,posted_at,first_seen_at,score,grade,track,summary,matched_skills,missing_skills,work_auth_flag,status,status_at,tailored";
+const COLS = "id,title,company,location,remote,url,source,easy_apply,posted_at,first_seen_at,score,track,summary,matched_skills,missing_skills,work_auth_flag,status,status_at,tailored";
 const STEPS = [
   ["review", "1. Review", ["new", "pending"]],
   ["ready", "2. Ready to apply", ["approved"]],
@@ -93,7 +94,7 @@ export default function EasyApply() {
   const [step, setStep] = useState<(typeof STEPS)[number][0]>("review");
   const [kinds, setKinds] = useState<Set<EasyApplyStatus>>(new Set(["confirmed", "likely", "unknown"]));
   const [matchSearch, setMatchSearch] = useState(true);
-  const [minGrade, setMinGrade] = useState("C");
+  const [minScore, setMinScore] = useState(55);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
@@ -103,9 +104,9 @@ export default function EasyApply() {
   const inSearch = (j: J) => !s || (titleMatches(j.title, titles) && placeMatches(j, s));
   const kindOf = (j: J) => easyApplyStatus(j);
   const visible = useMemo(() => all.filter((j) =>
-    kinds.has(kindOf(j)) && (!matchSearch || inSearch(j)) && (j.status === "pending" || minGrade === "F" || (j.grade ?? "F") <= minGrade)),
+    kinds.has(kindOf(j)) && (!matchSearch || inSearch(j)) && (j.status === "pending" || !minScore || (j.score ?? 0) >= minScore)),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [all, kinds, matchSearch, minGrade, s]);
+  [all, kinds, matchSearch, minScore, s]);
   const statuses = STEPS.find((x) => x[0] === step)![2] as readonly string[];
   const rows = visible.filter((j) => statuses.includes(j.status));
   const counts = Object.fromEntries(STEPS.map(([k, , st]) => [k, visible.filter((j) => (st as readonly string[]).includes(j.status)).length]));
@@ -352,8 +353,8 @@ export default function EasyApply() {
         {(["confirmed", "likely", "unknown", "external"] as EasyApplyStatus[]).map((k) => (
           <label key={k} className="check"><input type="checkbox" checked={kinds.has(k)} onChange={() => toggleKind(k)} /> {STATUS_LABEL[k]} ({kindCounts[k] ?? 0})</label>
         ))}
-        <select value={minGrade} onChange={(e) => setMinGrade(e.target.value)}>
-          <option value="F">Any grade</option><option value="A">A only</option><option value="B">B and up</option><option value="C">C and up</option>
+        <select value={minScore} onChange={(e) => setMinScore(Number(e.target.value))}>
+          <option value={0}>Any score</option><option value={85}>85 and up</option><option value={70}>70 and up</option><option value={55}>55 and up</option>
         </select>
         <label className="check"><input type="checkbox" checked={matchSearch} onChange={(e) => setMatchSearch(e.target.checked)} /> Only my titles and places</label>
       </div>
@@ -380,7 +381,7 @@ export default function EasyApply() {
               return (
                 <Fragment key={j.id}>
                   <tr className={`job-row${open === j.id ? " open" : ""}`} onClick={() => setOpen(open === j.id ? null : j.id)}>
-                    <td>{j.status === "pending" ? <span className="small badge-wait">Not scored</span> : <span className={`pill grade-${j.grade ?? "F"}`}>{j.grade ?? "?"} {j.score ?? ""}</span>}</td>
+                    <td>{j.status === "pending" ? <span className="small badge-wait">Not scored</span> : <span className={`pill ${scoreClass(j.score)}`}>{j.score ?? ""}</span>}</td>
                     <td><strong>{j.title}</strong><div className="small muted">{j.company}{j.tailored?.resume_edits?.length ? " · resume tailored" : ""}</div></td>
                     <td className="small">{[j.remote ? "Remote" : "", j.location ?? ""].filter(Boolean).join(" · ")}</td>
                     <td className="small muted">{ago(j.posted_at ?? j.first_seen_at)}</td>

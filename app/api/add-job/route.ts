@@ -1,7 +1,7 @@
 import { requireUser } from "@/lib/auth";
 import { jobRow, rowToJob, serviceClient } from "@/lib/store";
 import { jobFromPage } from "@/lib/page";
-import { Scorer, gradeFor } from "@/agents/scorer";
+import { Scorer } from "@/agents/scorer";
 import { DEFAULT_SETTINGS } from "@/config/defaults";
 
 export const runtime = "nodejs";
@@ -41,12 +41,12 @@ export async function POST(req: Request) {
 
     const row = {
       ...jobRow(userId, { ...job, ruleId: job.ruleId ?? "manual" }), status: "new", status_at: new Date().toISOString(), ...(existing ? { filter_reason: null } : {}),
-      ...(r ? { score: r.score, grade: gradeFor(r.score), track: r.track, reasons: r.reasons, matched_skills: r.matchedSkills, missing_skills: r.missingSkills,
-        seniority_fit: r.seniorityFit, work_auth_flag: r.workAuthFlag, summary: r.summary } : { summary: "Added by you. Scoring failed, so it has no grade yet." }),
+      ...(r ? { score: r.score, grade: null, fde_score: r.fdeScore, manager_score: r.managerScore, track: r.track, reasons: [], matched_skills: r.matchedSkills, missing_skills: r.missingSkills,
+        seniority_fit: r.seniorityFit, work_auth_flag: r.workAuthFlag, summary: r.summary } : { summary: "Added by you. Scoring failed, so it has no score yet." }),
     };
     const { error } = await db.from("jobs").upsert(row, { onConflict: "user_id,id" });
     if (error) return new Response(error.message, { status: 500 });
-    return Response.json({ id: job.id, title: job.title, company: job.company, score: r?.score ?? null, grade: r ? gradeFor(r.score) : null });
+    return Response.json({ id: job.id, title: job.title, company: job.company, score: r?.score ?? null });
   } catch (e) {
     if (e instanceof Response) return e;
     throw e;

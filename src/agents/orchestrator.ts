@@ -9,7 +9,6 @@ import { fetchWorkday } from "./sources/workday";
 import { fetchSmartRecruiters } from "./sources/smartrecruiters";
 import { applyRules, dedupe, priority, titleReason } from "./filter";
 import { contactsAt, type Connection } from "./referrals";
-import { adjustedScore, gradeFor } from "./scorer";
 
 /** One line on the portal's Search transparency page. */
 export interface SourceRunLog {
@@ -54,6 +53,8 @@ export interface ScanDeps {
   connections: Connection[];
   /** Ids already stored, so each job is scored once. */
   seenIds: Set<string>;
+  /** Every id stored, filtered ones included, so "new" in the funnel means never seen before. Defaults to seenIds. */
+  knownIds?: Set<string>;
   scorer: { score(job: Job): Promise<ScoreResult | null> };
   apifyToken?: string;
   fetcher?: Fetcher;
@@ -229,8 +230,8 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
   for (const item of scoredRaw) {
     if (!item) continue;
     const referrals = contactsAt(item.job.company, deps.connections);
-    const score = adjustedScore(item.r.score, { hasReferral: referrals.length > 0, postedAt: item.job.postedAt, now });
-    scored.push({ ...item.r, score, grade: gradeFor(score), job: item.job, referrals });
+    // The score is Claude's alone; a referral is shown next to it, not mixed into it.
+    scored.push({ ...item.r, job: item.job, referrals });
   }
   scored.sort((a, b) => b.score - a.score);
 
@@ -242,7 +243,7 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
     logs,
     fetched: jobs.length,
     afterDedupe: unique.length,
-    newJobs: fresh.length,
+    newJobs: deps.knownIds ? unique.filter((j) => !deps.knownIds!.has(j.id)).length : fresh.length,
     passedRules: kept.length,
     dropped: droppedCounts,
     scored,

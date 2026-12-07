@@ -1,13 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { adjustedScore, buildJobPrompt, buildSystemPrompt, gradeFor, Scorer } from "@/agents/scorer";
+import { buildJobPrompt, buildSystemPrompt, Scorer, toScore } from "@/agents/scorer";
 import { DEFAULT_TRACKS } from "@/config/defaults";
 import type { Job } from "@/lib/types";
 
 const job: Job = { id: "j1", source: "lever", sourceId: "1", title: "Staff AI Engineer", company: "Beta", location: "Remote", remote: true, url: "u", description: "x".repeat(20000) };
 
 describe("match scorer", () => {
-  it("grades on fixed cut-offs", () => {
-    expect([90, 75, 60, 45, 10].map(gradeFor)).toEqual(["A", "B", "C", "D", "F"]);
+  it("scores both tracks and lets the better one win", () => {
+    const o = { fde_score: 62.4, ai_manager_score: 81, matches: ["LLMOps"], gaps: ["Java"], seniority_fit: "match" as const, work_auth_flag: false, summary: "s" };
+    expect(toScore("j", o)).toMatchObject({ score: 81, fdeScore: 62, managerScore: 81, track: "ai_manager", matchedSkills: ["LLMOps"], missingSkills: ["Java"] });
+    expect(toScore("j", { ...o, fde_score: 140, ai_manager_score: 81 })).toMatchObject({ score: 100, track: "fde" });
+    expect(toScore("j", { ...o, fde_score: 70, ai_manager_score: 70 }).track).toBe("fde");
   });
   it("puts resumes, tracks and feedback in a cacheable system prompt", () => {
     const p = buildSystemPrompt({ resumes: { fde: "FDE RESUME" }, tracks: DEFAULT_TRACKS, preferences: "Remote or Dallas", feedbackExamples: [{ title: "AI Lead", company: "X", verdict: "bad", note: "too junior" }] });
@@ -19,16 +22,11 @@ describe("match scorer", () => {
   it("truncates very long descriptions visibly", () => {
     expect(buildJobPrompt(job)).toContain("[description truncated]");
   });
-  it("boosts referrals and fresh postings, capped at 100", () => {
-    const now = new Date("2026-12-05T00:00:00Z");
-    expect(adjustedScore(80, { hasReferral: true, postedAt: "2026-12-04T12:00:00Z", now })).toBe(88);
-    expect(adjustedScore(99, { hasReferral: true, now })).toBe(100);
-  });
   it("maps Claude's parsed output and returns null on refusal", async () => {
-    const parsed = { score: 82, track: "fde", reasons: ["agents"], matched_skills: ["RAG"], missing_skills: [], seniority_fit: "match", work_auth_flag: false, summary: "Good" };
+    const parsed = { fde_score: 82, ai_manager_score: 60, matches: ["RAG"], gaps: [], seniority_fit: "match", work_auth_flag: false, summary: "Good" };
     const fake = (stop: string, out: unknown) => ({ beta: { messages: { parse: async () => ({ stop_reason: stop, parsed_output: out }) } } }) as never;
     const ctx = { resumes: {}, tracks: DEFAULT_TRACKS, preferences: "" };
-    expect(await new Scorer(ctx, fake("end_turn", parsed)).score(job)).toMatchObject({ jobId: "j1", grade: "B", track: "fde" });
+    expect(await new Scorer(ctx, fake("end_turn", parsed)).score(job)).toMatchObject({ jobId: "j1", score: 82, track: "fde", matchedSkills: ["RAG"] });
     expect(await new Scorer(ctx, fake("refusal", null)).score(job)).toBeNull();
   });
 });

@@ -13,7 +13,7 @@ import { loadUsers, recordWatchlistHealth, saveScan, serviceClient } from "@/lib
 
 function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
   console.log(`\n=== user ${userId} ===`);
-  console.log(`fetched ${r.fetched} | after dedupe ${r.afterDedupe} | new ${r.newJobs} | passed filters ${r.passedRules} | sent to Claude ${r.scoreAttempts} | scored ${r.scored.length} | A ${r.scored.filter((s) => s.grade === "A").length} | B ${r.scored.filter((s) => s.grade === "B").length}`);
+  console.log(`fetched ${r.fetched} | after dedupe ${r.afterDedupe} | new ${r.newJobs} | passed filters ${r.passedRules} | sent to Claude ${r.scoreAttempts} | scored ${r.scored.length} | 85+ ${r.scored.filter((s) => s.score >= 85).length} | 70-84 ${r.scored.filter((s) => s.score >= 70 && s.score < 85).length}`);
   console.log("filtered out:", JSON.stringify(r.dropped));
   const bySource = new Map<string, { ok: number; fail: number; jobs: number; errors: Set<string> }>();
   for (const l of r.logs) {
@@ -32,12 +32,12 @@ function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
 /** Prints the best jobs found in the last 24 hours, so a scan's log shows at a glance whether it is finding good jobs. */
 async function printTopJobs(db: ReturnType<typeof serviceClient>, userId: string) {
   const since = new Date(Date.now() - 24 * 36e5).toISOString();
-  const { data } = await db.from("jobs").select("title, company, location, source, score, grade, posted_at")
+  const { data } = await db.from("jobs").select("title, company, location, source, score, track, posted_at")
     .eq("user_id", userId).gte("first_seen_at", since).not("score", "is", null).order("score", { ascending: false }).limit(30);
   const rows = data ?? [];
   const fde = rows.filter((j) => /forward.deployed|\bFDE\b/i.test(j.title)).length;
   console.log(`\ntop ${rows.length} scored jobs first seen in the last 24h (${fde} forward deployed):`);
-  for (const j of rows) console.log(`  ${String(j.score).padStart(3)} ${j.grade ?? "-"} | ${j.title} | ${j.company} | ${j.location ?? ""} | ${j.source}${j.posted_at ? ` | posted ${String(j.posted_at).slice(0, 10)}` : ""}`);
+  for (const j of rows) console.log(`  ${String(j.score).padStart(3)} ${j.track ?? "-"} | ${j.title} | ${j.company} | ${j.location ?? ""} | ${j.source}${j.posted_at ? ` | posted ${String(j.posted_at).slice(0, 10)}` : ""}`);
   const { data: bySource } = await db.from("jobs").select("source").eq("user_id", userId).gte("first_seen_at", since).limit(1000);
   const counts: Record<string, number> = {};
   for (const r of bySource ?? []) counts[r.source] = (counts[r.source] ?? 0) + 1;
@@ -153,7 +153,7 @@ async function main() {
     const apifySpentThisMonthUsd = (monthRuns ?? []).reduce((a, r) => a + Number(r.apify_cost_usd ?? 0), 0);
     const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
     const result = await runScan({
-      settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, backlog: u.backlog, apifySpentThisMonthUsd, scorer,
+      settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, knownIds: u.knownIds, backlog: u.backlog, apifySpentThisMonthUsd, scorer,
       lastLinkedinJobsAt, lastIndeedAt, forceSearch: force,
       apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
     });
