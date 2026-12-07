@@ -73,6 +73,8 @@ export function applyRules(jobs: Job[], s: SearchSettings, now = new Date()): Fi
     const reason = (() => {
       if (blocked.some((b) => job.company.toLowerCase().includes(b))) return "blocked company";
       if (s.excludeTitleKeywords.some((k) => title.includes(k.toLowerCase()))) return "excluded title keyword";
+      // Saved by you from a LinkedIn search you ran: your search already chose these, so the app's title and place rules don't apply.
+      if (job.easyApplySource === "search_card") return null;
       const t = titleReason(job, s, titleWords);
       if (t) return t;
       // "Remote" in a job outside the US (Europe, India, Canada...) is not remote for a US-based search.

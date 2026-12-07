@@ -5,7 +5,7 @@
   window.__jah = true;
 
   const api = (path, opts = {}) => chrome.runtime.sendMessage({ type: "api", path, ...opts });
-  const state = { jobId: "", reported: "", kind: "", info: null, sawDialog: false, filledSteps: new WeakSet(), lastStepKey: "", applied: new Set(), busy: false, minimized: false };
+  const state = { jobId: "", reported: "", kind: "", saving: false, stop: false, info: null, sawDialog: false, filledSteps: new WeakSet(), lastStepKey: "", applied: new Set(), busy: false, minimized: false };
 
   // ---------- panel ----------
   const panel = document.createElement("div");
@@ -14,7 +14,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   let status = "";
   function render() {
-    panel.style.display = state.jobId || dialog() ? "" : "none";
+    panel.style.display = state.jobId || dialog() || isSearch() ? "" : "none";
     if (state.minimized) { panel.innerHTML = `<button class="sec" id="jah-max">Apply Helper</button>`; panel.querySelector("#jah-max").onclick = () => { state.minimized = false; render(); }; return; }
     const i = state.info;
     const job = i?.job;
@@ -27,6 +27,7 @@
       ${state.kind === "easy" ? `<div class="ok">Easy Apply job: click Easy Apply and the helper fills each page.</div>` : state.kind === "external" ? `<div class="warn">Not Easy Apply: this job applies on the company's own site, so the helper can't fill it. The app now knows; press Next approved job.</div>` : ""}
       ${i ? `<div class="muted">Applied today: ${i.appliedToday} of ${i.dailyCap}${i.savedAnswers < 6 ? ` · <span class="warn">add your saved answers in Settings</span>` : ""}</div>` : ""}
       ${i && i.appliedToday >= i.dailyCap ? `<div class="warn">You've reached your daily cap. You can change it in Settings.</div>` : ""}
+      ${isSearch() ? searchBlock() : ""}
       <div id="jah-status" class="muted" style="margin-top:6px">${esc(status)}</div>
       <div>
         ${dialog() ? `<button id="jah-fill">Fill this page</button>` : ""}
@@ -35,6 +36,9 @@
     panel.querySelector("#jah-min").onclick = () => { state.minimized = true; render(); };
     panel.querySelector("#jah-fill")?.addEventListener("click", () => fillStep(true));
     panel.querySelector("#jah-next").onclick = nextJob;
+    panel.querySelector("#jah-save")?.addEventListener("click", () => savePages(false));
+    panel.querySelector("#jah-saveall")?.addEventListener("click", () => savePages(true));
+    panel.querySelector("#jah-stop")?.addEventListener("click", () => { state.stop = true; say("Stopping after this page…"); });
   }
   const say = (s) => { status = s; const el = panel.querySelector("#jah-status"); if (el) el.textContent = s; };
 
@@ -209,7 +213,7 @@
    * label is checked against the real page.
    */
   function applyButton() {
-    const btns = deepAll("button, a").filter((b) => visible(b) && !b.closest("li, .job-card-container, [data-job-id], #jah-panel"));
+    const btns = deepAll("button, a").filter((b) => visible(b) && !b.closest("li, .job-card-container, [data-job-id], [componentkey^=\"job-card\"], #jah-panel"));
     const label = (b) => `${text(b)} ${b.getAttribute("aria-label") || ""}`.trim();
     if (btns.some((b) => /^easy apply\b/i.test(text(b)) || /^easy apply to\b/i.test(b.getAttribute("aria-label") || ""))) return "easy";
     if (btns.some((b) => /on company website/i.test(b.getAttribute("aria-label") || "") || (/^apply$/i.test(text(b)) && /jobs-apply-button|apply/i.test(b.className + " " + label(b))))) return "external";
@@ -223,7 +227,96 @@
     state.reported = id;
     state.kind = kind;
     render();
-    await api("/api/helper/seen", { method: "POST", body: { linkedinId: id, easyApply: kind === "easy" } });
+    // Wait a moment for the description to render, then send it along (jobs saved from a search have none yet).
+    await sleep(1200);
+    const desc = text(deepAll(".jobs-description__content, .jobs-description, #job-details, [data-testid='expandable-text-box']")[0]);
+    await api("/api/helper/seen", { method: "POST", body: { linkedinId: id, easyApply: kind === "easy", description: desc.slice(0, 20000) } });
+  }
+
+  // ---------- saving a search's results to the app ----------
+  // You run the search on LinkedIn; the helper reads the job cards LinkedIn shows (title, company, place, Easy Apply label)
+  // and saves them. "Save all pages" moves through the result pages like you would: one page every few seconds.
+  const isSearch = () => /\/jobs\/(search|search-results|collections)\b/.test(location.pathname);
+  const searchKey = () => {
+    const u = new URL(location.href);
+    const keep = [...u.searchParams].filter(([k]) => /^(keywords|location|geoId|distance|f_.+)$/.test(k)).sort();
+    return "jah-saved:" + keep.map(([k, v]) => `${k}=${v}`).join("&");
+  };
+  const savedIds = () => new Set(JSON.parse(sessionStorage.getItem(searchKey()) || "[]"));
+  const addSaved = (ids) => { const all = savedIds(); ids.forEach((i) => all.add(i)); sessionStorage.setItem(searchKey(), JSON.stringify([...all])); return all.size; };
+  const totalResults = () => { const m = (document.querySelector("main") || document.body).innerText.match(/([\d,]+)(\+?) results?\b/i); return m ? { n: Number(m[1].replace(/,/g, "")), plus: !!m[2] } : null; };
+
+  function searchBlock() {
+    const t = totalResults();
+    const n = savedIds().size;
+    return `<div style="margin:6px 0;padding:6px 0;border-top:1px solid #e5e7eb">
+      <div><b>Save this search to Job Autopilot</b></div>
+      <div class="muted">${n} saved${t ? ` of ${t.n}${t.plus ? "+" : ""} results` : ""} from this search.</div>
+      ${state.saving ? `<button class="sec" id="jah-stop">Stop</button>` : `<button id="jah-saveall">Save all pages</button> <button class="sec" id="jah-save">Save this page</button>`}
+    </div>`;
+  }
+
+  /** The job cards on the page: LinkedIn's new search page, the older list, or plain job links. */
+  function cardsOnPage() {
+    const out = new Map();
+    const add = (id, box) => { if (id && /^\d+$/.test(id) && !out.has(id) && box) out.set(id, { id, url: `https://www.linkedin.com/jobs/view/${id}/`, lines: (box.innerText || "").split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 14) }); };
+    for (const box of deepAll('[componentkey^="job-card-component-ref-"]')) add((box.getAttribute("componentkey") || "").replace("job-card-component-ref-", ""), box);
+    for (const box of deepAll("[data-occludable-job-id], [data-job-id]")) add(box.getAttribute("data-occludable-job-id") || box.getAttribute("data-job-id"), box);
+    for (const a of deepAll('a[href*="/jobs/view/"]')) { const m = a.href.match(/jobs\/view\/(?:[^/]*-)?(\d+)/); if (m && !a.closest("#jah-panel")) add(m[1], a.closest("li, article") || a.parentElement); }
+    return [...out.values()].filter((c) => c.lines.length >= 2);
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const humanPause = (min, max) => sleep(min + Math.random() * (max - min));
+
+  /** Scrolls the results list slowly to the bottom so LinkedIn loads every card on this page. */
+  async function loadWholePage() {
+    const first = deepAll('[componentkey^="job-card-component-ref-"], [data-occludable-job-id], [data-job-id]')[0];
+    let list = first?.parentElement;
+    while (list && !(list.scrollHeight > list.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(list).overflowY))) list = list.parentElement;
+    if (!list) return;
+    for (let y = 0; y < list.scrollHeight; y += Math.max(300, list.clientHeight * 0.8)) { list.scrollTo({ top: y, behavior: "smooth" }); await humanPause(350, 700); }
+    list.scrollTo({ top: list.scrollHeight }); await humanPause(500, 900);
+  }
+
+  function nextPageButton() {
+    const b = deepAll("button").find((x) => /^(view next page|next)$/i.test((x.getAttribute("aria-label") || x.innerText || "").trim()));
+    return b && !b.disabled && b.getAttribute("aria-disabled") !== "true" ? b : null;
+  }
+
+  async function saveThisPage() {
+    await loadWholePage();
+    const cards = cardsOnPage();
+    if (!cards.length) { say("No job cards found on this page."); return 0; }
+    const r = await api("/api/helper/capture", { method: "POST", body: { page: location.href, cards } });
+    if (!r.ok) { say(`Couldn't save: ${r.error}`); return -1; }
+    addSaved(r.data.saved);
+    return r.data.saved.length;
+  }
+
+  async function savePages(all) {
+    if (state.saving) return;
+    state.saving = true; state.stop = false; render();
+    try {
+      for (let page = 1; page <= 20; page++) {
+        say(`Saving page ${page}…`);
+        const before = cardsOnPage().map((c) => c.id).join(",");
+        const n = await saveThisPage();
+        if (n < 0) break;
+        render();
+        const t = totalResults();
+        say(`Saved ${savedIds().size}${t ? ` of ${t.n}${t.plus ? "+" : ""}` : ""} jobs from this search.`);
+        const next = all && !state.stop ? nextPageButton() : null;
+        if (!next) break;
+        await humanPause(2500, 5000);
+        next.click();
+        // Wait for the next page's cards to replace this page's.
+        for (let i = 0; i < 30 && cardsOnPage().map((c) => c.id).join(",") === before; i++) await sleep(500);
+        await humanPause(1500, 3000);
+      }
+      const t = totalResults();
+      say(`Done: ${savedIds().size}${t ? ` of ${t.n}${t.plus ? "+" : ""}` : ""} jobs saved. They're on the Easy Apply page in Job Autopilot, waiting to be scored.`);
+    } finally { state.saving = false; render(); }
   }
 
   async function checkSent() {

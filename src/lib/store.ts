@@ -84,6 +84,7 @@ export function rowToJob(r: Record<string, any>): Job {
     id: r.id, source: r.source, sourceId: r.id, title: r.title, company: r.company, location: r.location ?? "", remote: !!r.remote,
     url: r.url, applyUrl: r.apply_url ?? undefined, description: r.description ?? "", postedAt: r.posted_at ?? undefined,
     salaryMin: r.salary_min ?? undefined, salaryMax: r.salary_max ?? undefined, ats: r.ats ?? undefined, easyApply: r.easy_apply ?? undefined,
+    ...(r.easy_apply_source ? { easyApplySource: r.easy_apply_source } : {}),
   };
 }
 
@@ -175,6 +176,14 @@ export async function recordEasyApply(db: SupabaseClient, userId: string, items:
   }
 }
 
+/** Jobs you saved yourself from a search page come back from Filtered out to Awaiting score: your search picked them. */
+export async function reviveFiltered(db: SupabaseClient, userId: string, jobs: Job[]) {
+  const ids = jobs.filter((j) => j.easyApplySource === "search_card").map((j) => j.id);
+  if (!ids.length) return;
+  await db.from("jobs").update({ status: "pending", status_at: new Date().toISOString(), filter_reason: null })
+    .eq("user_id", userId).eq("status", "filtered").in("id", ids);
+}
+
 export const evidenceOf = (jobs: Job[]) => jobs.flatMap((j) => (j.easyApplySource ? [{ id: j.id, evidence: j.easyApplySource }] : []));
 
 /**
@@ -193,6 +202,7 @@ export async function saveFoundJobs(db: SupabaseClient, userId: string, jobs: Jo
   ];
   const { error } = await db.from("jobs").upsert(rows, { onConflict: "user_id,id", ignoreDuplicates: true });
   await recordEasyApply(db, userId, evidenceOf(jobs));
+  if (!error) await reviveFiltered(db, userId, jobs);
   if (error) {
     // Before migration 004 there is no pending/filtered status: show the matching jobs unscored in To review instead.
     const fallback = kept.map((j) => ({ ...jobRow(userId, j), status: "new", status_at: now, summary: unscoredNote }));

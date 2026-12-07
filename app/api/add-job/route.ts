@@ -31,7 +31,8 @@ export async function POST(req: Request) {
     } catch { /* fall back to pasted text */ }
     const fromPage = jobFromPage(parsed.toString(), html, String(text ?? "").slice(0, 20000));
     const job = existing ? { ...rowToJob(existing), description: stored ? existing.description : fromPage.description } : fromPage;
-    if (job.description.length < 80) return new Response("Couldn't read that page. Paste the job description into the text box and try again.", { status: 422 });
+    // A job saved from a LinkedIn search card has only title, company and place until you open it; score it from those.
+    if (job.description.length < 80 && !existing) return new Response("Couldn't read that page. Paste the job description into the text box and try again.", { status: 422 });
 
     const { data: prof } = await db.from("profiles").select("settings, resumes, preferences").eq("user_id", userId).single();
     const settings = { ...DEFAULT_SETTINGS, ...(prof?.settings ?? {}) };
