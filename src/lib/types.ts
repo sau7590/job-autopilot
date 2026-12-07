@@ -88,6 +88,8 @@ export interface SearchSettings {
   easyApplySearches?: EasyApplySearch[];
   /** Hourly applying pace for the apply helper (you still click Submit). */
   applyPace?: ApplyPace;
+  /** Automatic Easy Apply in your own Chrome, by the apply helper. Off unless you turn it on. */
+  autoApply?: AutoApply;
   /** Fixed answers the apply helper uses for application questions (phone, work authorization, salary...). */
   applicationAnswers: Record<string, string>;
   /** sha256 of the apply helper's key (the key itself is shown once and never stored). */
@@ -142,4 +144,19 @@ export interface ApplyPace {
   /** Local hours, in scanTimeZone: apply from startHour up to (not including) endHour. */
   startHour: number;
   endHour: number;
+}
+
+export interface AutoApply {
+  enabled: boolean;
+  /** Each day gets its own target between these. */
+  dailyMin: number;
+  dailyMax: number;
+  /** Local hours (scanTimeZone): applies from startHour up to endHour. */
+  startHour: number;
+  endHour: number;
+  /** Jobs you approved always qualify; with this above 0, unapproved jobs scoring at least this qualify too. */
+  minScore: number;
+  /** Set when the helper paused itself (LinkedIn warning, captcha, limit) or you pressed stop. Cleared when you resume. */
+  pausedReason?: string;
+  pausedAt?: string;
 }

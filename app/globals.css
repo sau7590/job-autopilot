@@ -75,3 +75,4 @@ tr.detail > td { background:var(--bg); padding:14px; }
 .stat-link { text-decoration:none; color:inherit; } .stat-link .stat:hover { border-color:var(--accent); }
 a.button { text-decoration:none; }
 .grid2 { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 16px; }
+.danger { background:var(--bad); color:#fff; border-color:var(--bad); }

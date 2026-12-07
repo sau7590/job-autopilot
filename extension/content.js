@@ -5,7 +5,7 @@
   window.__jah = true;
 
   const api = (path, opts = {}) => chrome.runtime.sendMessage({ type: "api", path, ...opts });
-  const state = { jobId: "", reported: "", kind: "", saving: false, stop: false, run: null, pace: null, info: null, sawDialog: false, filledSteps: new WeakSet(), lastStepKey: "", applied: new Set(), busy: false, minimized: false };
+  const state = { jobId: "", reported: "", kind: "", saving: false, stop: false, run: null, pace: null, auto: null, autoInfo: null, info: null, sawDialog: false, filledSteps: new WeakSet(), lastStepKey: "", applied: new Set(), busy: false, minimized: false };
 
   // ---------- panel ----------
   const panel = document.createElement("div");
@@ -26,6 +26,9 @@
             : `<div class="muted">This job isn't in your Jobs list yet. The helper can still fill it from your saved answers and resume.</div>`}
       ${state.kind === "easy" ? `<div class="ok">Easy Apply job: click Easy Apply and the helper fills each page.</div>` : state.kind === "applied" ? `<div class="ok">You already applied to this job; it's marked applied in Job Autopilot.</div>` : state.kind === "external" ? `<div class="warn">Not Easy Apply: this job applies on the company's own site, so the helper can't fill it. The app now knows; press Next approved job.</div>` : ""}
       ${state.pace ? `<div class="muted">${esc(state.pace.message)}</div>` : ""}
+      ${state.auto ? `<div class="warn">Auto-apply is applying to this job. <button class="sec" id="jah-autostop">Stop auto-apply</button></div>` :
+        state.autoInfo?.enabled && !state.autoInfo?.paused ? `<div class="muted">Auto-apply on: ${state.autoInfo.doneToday} of ${state.autoInfo.target} today. <button class="sec" id="jah-autostop">Stop auto-apply</button></div>` :
+        state.autoInfo?.paused ? `<div class="warn">Auto-apply paused: ${esc(state.autoInfo.paused)}</div>` : ""}
       ${i ? `<div class="muted">Applied today: ${i.appliedToday} of ${i.dailyCap}${i.savedAnswers < 6 ? ` · <span class="warn">add your saved answers in Settings</span>` : ""}</div>` : ""}
       ${i && i.appliedToday >= i.dailyCap ? `<div class="warn">You've reached your daily cap. You can change it in Settings.</div>` : ""}
       ${isSearch() ? searchBlock() : ""}
@@ -41,6 +44,7 @@
     panel.querySelector("#jah-saveall")?.addEventListener("click", () => savePages(true));
     panel.querySelector("#jah-stop")?.addEventListener("click", async () => { state.stop = true; await setRun(null); say("Stopping after this page…"); });
     panel.querySelector("#jah-runall")?.addEventListener("click", startRun);
+    panel.querySelector("#jah-autostop")?.addEventListener("click", () => chrome.runtime.sendMessage({ type: "auto-stop" }, () => { say("Auto-apply stopped. Turn it back on from the Easy Apply page."); state.autoInfo = { ...(state.autoInfo || {}), paused: "Stopped by you" }; render(); }));
   }
   const say = (s) => { status = s; const el = panel.querySelector("#jah-status"); if (el) el.textContent = s; };
 
@@ -224,6 +228,70 @@
     if (btns.some((b) => /on company website/i.test(b.getAttribute("aria-label") || "") || (/^apply$/i.test(text(b)) && /jobs-apply-button|apply/i.test(b.className + " " + label(b))))) return "external";
     return "";
   }
+  const easyButton = () => deepAll("button, a").find((b) => visible(b) && !b.closest("li, .job-card-container, [data-job-id], [componentkey^=\"job-card\"], #jah-panel") &&
+    (/^easy apply\b/i.test(text(b)) || /^easy apply to\b/i.test(b.getAttribute("aria-label") || "")));
+
+  // ---------- auto-apply (only in a tab the extension opened for it, only when you turned it on) ----------
+  // Words that mean LinkedIn wants automation to stop: a check, a warning, or a limit. Seeing one pauses auto-apply.
+  const STOP_SIGNS = /security (check|verification)|verify (you('| a)re|that you are) (a )?human|captcha|unusual activity|automated (activity|behavio)|temporarily (restricted|limited)|you('ve| have) reached the (daily )?(application )?limit|too many (applications|requests)|try again later|account (has been )?restricted/i;
+  const stopSign = () => /\/(checkpoint|authwall|login|uas\/login)/.test(location.pathname) ? "LinkedIn asked you to sign in or verify" :
+    (STOP_SIGNS.exec(document.body.innerText || "") || [])[0] || "";
+  const filledNow = (q) => q.type === "radio" || q.type === "checkbox" ? q.inputs.some((i) => i.checked)
+    : q.type === "select" ? !!q.el.value && !/select an option/i.test(q.el.selectedOptions[0]?.text || "") : q.type === "file" ? true : !!String(q.el.value || "").trim();
+  const answerOf = (q) => q.type === "radio" || q.type === "checkbox" ? q.options.filter((_, k) => q.inputs[k].checked).join(", ")
+    : q.type === "select" ? (q.el.selectedOptions[0]?.text || "").trim() : q.type === "file" ? "(resume)" : String(q.el.value || "");
+  const errorsIn = (d) => [...d.querySelectorAll("[role=alert], .artdeco-inline-feedback--error, [data-test-form-element-error-messages]")].map(text).filter(Boolean);
+  const waitFor = async (fn, ms) => { for (let t = 0; t < ms; t += 500) { const v = fn(); if (v) return v; await sleep(500); } return null; };
+
+  async function autoApply(task) {
+    const done = (outcome, detail = "", answers = []) => {
+      const [title, company] = pageJob();
+      chrome.runtime.sendMessage({ type: "auto-done", outcome, detail, answers, linkedinId: task.linkedinId, title, company });
+    };
+    say("Auto-apply: reading the job page…");
+    const kind = await waitFor(() => stopSign() ? "stop" : applyButton(), 20000);
+    if (kind === "stop" || stopSign()) return done("paused", stopSign());
+    if (kind === "applied") return done("applied_before", "LinkedIn shows you already applied.");
+    if (kind === "external") return done("external", "Applies on the company's site.");
+    const btn = easyButton();
+    if (!btn) return done("error", "No Easy Apply button found.");
+    await humanPause(1500, 3500);
+    btn.click();
+    state.sawDialog = true;
+    state.applied.add(task.linkedinId); // the submission is recorded here, not by the manual-apply watcher
+    const sent = [];
+    for (let step = 0; step < 12; step++) {
+      const d = await waitFor(() => dialog(), 15000);
+      if (stopSign()) return done("paused", stopSign(), sent);
+      if (!d) return done("error", "The Easy Apply form didn't open.", sent);
+      await waitFor(() => !state.busy, 60000);
+      state.lastStepKey = "";
+      await fillStep(false);
+      await waitFor(() => !state.busy, 60000);
+      const qs = readQuestions(d);
+      const missing = qs.filter((q) => q.required && !filledNow(q));
+      if (missing.length) return done("needs_you", `Couldn't answer: ${missing.map((q) => q.label).join("; ").slice(0, 400)}`, sent);
+      for (const q of qs) if (q.type !== "file") sent.push({ question: q.label, answer: answerOf(q) });
+      const buttons = [...d.querySelectorAll("button")].filter(visible);
+      const submit = buttons.find((b) => /submit application/i.test(text(b) + " " + (b.getAttribute("aria-label") || "")));
+      const next = buttons.find((b) => /^(next|review|continue)\b/i.test(text(b)) || /continue to next step|review your application/i.test(b.getAttribute("aria-label") || ""));
+      await humanPause(2000, 5000);
+      if (submit) {
+        submit.click();
+        const ok = await waitFor(() => deepAll('dialog, [role="dialog"], [role="alert"], .artdeco-toast-item, h2, h3').some((el) => /your application was sent|application (was )?submitted/i.test(text(el))), 20000);
+        return ok ? done("submitted", "", dedupe(sent)) : done(stopSign() ? "paused" : "error", stopSign() || "Submitted, but LinkedIn's confirmation didn't appear.", dedupe(sent));
+      }
+      if (!next) return done("needs_you", "Couldn't find the Next button.", sent);
+      const before = qs.map((q) => q.label).join("|");
+      next.click();
+      await sleep(1500);
+      const errs = errorsIn(d);
+      if (errs.length && readQuestions(d).map((q) => q.label).join("|") === before) return done("needs_you", `LinkedIn said: ${errs.join("; ").slice(0, 400)}`, sent);
+    }
+    return done("error", "Too many form pages.", sent);
+  }
+  const dedupe = (list) => [...new Map(list.map((a) => [a.question, a])).values()];
+
   async function checkButton() {
     const id = state.jobId;
     if (!id || state.reported === id) return;
@@ -384,6 +452,8 @@
     location.href = r.data.next.url;
   }
 
+  api("/api/helper/auto").then((r) => { if (r.ok) { state.autoInfo = r.data; render(); } });
+
   async function loadInfo() {
     if (!state.jobId) { state.info = null; render(); return; }
     const r = await api(`/api/helper/job?linkedinId=${state.jobId}`);
@@ -407,6 +477,12 @@
   setInterval(tick, 2500); // shadow-root and dialog changes don't always reach the observer
   tick();
   setTimeout(resumeRun, 1500);
+  chrome.runtime.sendMessage({ type: "auto-task" }, (task) => {
+    if (chrome.runtime.lastError || !task) return;
+    state.auto = task;
+    render();
+    setTimeout(() => autoApply(task).catch((e) => chrome.runtime.sendMessage({ type: "auto-done", outcome: "error", detail: String(e?.message || e), linkedinId: task.linkedinId })), 3000);
+  });
   // Started from the Easy Apply page's "Run all my saved searches" link.
   if (/[?&#]jah=run-all\b/.test(location.href + document.referrer) && !sessionStorage.getItem("jah-run-started"))
     setTimeout(() => getRun().then((r) => { if (!r) { sessionStorage.setItem("jah-run-started", "1"); startRun(); } }), 2000);

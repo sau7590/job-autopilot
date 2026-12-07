@@ -9,7 +9,8 @@ import { DEFAULT_SETTINGS } from "@/config/defaults";
 import { EASY_APPLY_RULE, STATUS_LABEL, easyApplyStatus, evidenceText, type EasyApplyStatus } from "@/lib/easyApply";
 import { easyApplySearchLabel, easyApplySearchUrl, linkedinSearches, linkedinTitles, placeMatches, searchesFromTitles, titleMatches } from "@/lib/linkedinSearch";
 import { DEFAULT_PACE } from "@/lib/pace";
-import type { ApplyPace, EasyApplySearch, SearchSettings } from "@/lib/types";
+import { DEFAULT_AUTO } from "@/lib/autoApply";
+import type { ApplyPace, AutoApply, EasyApplySearch, SearchSettings } from "@/lib/types";
 import type { Tailored } from "@/agents/tailor";
 
 type J = {
@@ -27,6 +28,8 @@ const STEPS = [
 ] as const;
 const HOURS = [[6, "6 hours"], [12, "12 hours"], [24, "24 hours"], [48, "2 days"], [72, "3 days"], [168, "week"]] as const;
 const BADGE: Record<EasyApplyStatus, string> = { confirmed: "grade-A", likely: "grade-B", unknown: "grade-C", external: "grade-F", not_linkedin: "" };
+type Log = { id: number; job_id: string; title: string | null; company: string | null; at: string; outcome: string; detail: string | null; answers: { question: string; answer: string }[] | null };
+const OUTCOME: Record<string, string> = { submitted: "Submitted", needs_you: "Needs you", external: "Company site", applied_before: "Already applied", paused: "Paused", error: "Error" };
 const hourLabel = (h: number) => (h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h === 12 ? "12 PM" : `${h - 12} PM`);
 const linkedinUrl = (j: J) => `https://www.linkedin.com/jobs/view/${j.id.split(":")[1]}/`;
 
@@ -97,6 +100,15 @@ export default function EasyApply() {
   const editSearch = (id: string, patch: Partial<EasyApplySearch>) => setSearches(saved.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   const pace: ApplyPace = { ...DEFAULT_PACE, ...(s?.applyPace ?? {}) };
   const [paceDirty, setPaceDirty] = useState(false);
+  const auto: AutoApply = { ...DEFAULT_AUTO, ...(s?.autoApply ?? {}) };
+  const [autoDirty, setAutoDirty] = useState(false);
+  const editAuto = (patch: Partial<AutoApply>) => { setS((x) => (x ? { ...x, autoApply: { ...auto, ...patch } } : x)); setAutoDirty(true); };
+  const autoStatus = useData(() => apiGet<{ enabled: boolean; paused: string | null; target: number; doneToday: number; queued: number; reason: string; inHours: boolean }>("/api/helper/auto")
+    .then((data) => ({ data, error: null }), (e) => ({ data: null, error: (e as Error).message })));
+  const log = useData(() => supabase().from("auto_apply_log").select("id, job_id, title, company, at, outcome, detail, answers").order("at", { ascending: false }).limit(40));
+  const saveAuto = async (next: AutoApply, done: string) => {
+    if (await savePatch({ autoApply: next }, done)) { setS((x) => (x ? { ...x, autoApply: next } : x)); setAutoDirty(false); autoStatus.reload(); }
+  };
   const editPace = (patch: Partial<ApplyPace>) => { setS((x) => (x ? { ...x, applyPace: { ...pace, ...patch } } : x)); setPaceDirty(true); };
 
   const act = async (label: string, fn: () => Promise<unknown>) => {
@@ -215,6 +227,50 @@ export default function EasyApply() {
               </tr>))}</tbody>
           </table></div>
         )}
+      </div>
+
+      <div className="card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h3 style={{ margin: 0 }}>Auto-apply {auto.enabled ? (auto.pausedReason ? "(paused)" : "(on)") : "(off)"}</h3>
+          <div className="row">
+            {auto.enabled && !auto.pausedReason && <button className="danger" onClick={() => saveAuto({ ...auto, pausedReason: "Stopped by you", pausedAt: new Date().toISOString() }, "Auto-apply stopped. Nothing more will be sent.")}>Stop now</button>}
+            {auto.enabled && auto.pausedReason && <button className="primary" onClick={() => saveAuto({ ...auto, pausedReason: undefined, pausedAt: undefined }, "Auto-apply resumed.")}>Resume</button>}
+            {!auto.enabled && <button className="primary" onClick={() => saveAuto({ ...auto, enabled: true, pausedReason: undefined, pausedAt: undefined }, "Auto-apply is on. It runs while Chrome is open on your computer.")}>Turn on</button>}
+            {auto.enabled && <button onClick={() => saveAuto({ ...auto, enabled: false }, "Auto-apply is off.")}>Turn off</button>}
+          </div>
+        </div>
+        {auto.pausedReason && <p className="err small">Paused: {auto.pausedReason}{auto.pausedAt ? ` (${ago(auto.pausedAt)})` : ""}. If LinkedIn showed a warning, check your account before resuming.</p>}
+        {autoStatus.data && auto.enabled && <p className="small">Today: <b>{autoStatus.data.doneToday} of {autoStatus.data.target}</b> sent · {autoStatus.data.queued} jobs waiting{autoStatus.data.reason ? ` · ${autoStatus.data.reason}` : ""}</p>}
+        <div className="row small">
+          <span>Between</span><input type="number" style={{ width: 60 }} value={auto.dailyMin} onChange={(e) => editAuto({ dailyMin: Number(e.target.value) })} />
+          <span>and</span><input type="number" style={{ width: 60 }} value={auto.dailyMax} onChange={(e) => editAuto({ dailyMax: Number(e.target.value) })} />
+          <span>a day, from</span><select value={auto.startHour} onChange={(e) => editAuto({ startHour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select>
+          <span>to</span><select value={auto.endHour} onChange={(e) => editAuto({ endHour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select>
+          <span>· Jobs: approved ones, plus unapproved ones scoring at least</span>
+          <input type="number" style={{ width: 60 }} value={auto.minScore} onChange={(e) => editAuto({ minScore: Number(e.target.value) })} /><span>(0 = approved only)</span>
+          <button className="primary" disabled={!autoDirty} onClick={() => saveAuto(auto, "Auto-apply settings saved.")}>Save</button>
+        </div>
+        <ul className="small muted">
+          <li>Runs in your own Chrome through the apply helper (version 1.5), only while Chrome is open. It never uses your password and nothing runs on a server.</li>
+          <li>Each day gets its own number between your limits. The gaps between applications are random, spread over the hours left in the day.</li>
+          <li>It fills each form from your saved answers and resume. If a required question can&apos;t be answered from those, it stops and leaves the job for you (listed below as Needs you).</li>
+          <li>It never tries the same job twice, skips jobs that apply on the company&apos;s site, and pauses itself if LinkedIn shows a security check, a warning or a limit.</li>
+          <li>LinkedIn&apos;s rules don&apos;t allow automated applying, so this can still get your account limited. Spacing lowers the volume; it doesn&apos;t make it undetectable.</li>
+        </ul>
+        {(log.data as Log[] | null)?.length ? (
+          <details>
+            <summary className="small">Log: last {(log.data as Log[]).length} attempts</summary>
+            <table className="jobs small"><tbody>{(log.data as Log[]).map((l) => (
+              <tr key={l.id}>
+                <td className="muted">{ago(l.at)}</td>
+                <td><span className={`pill ${l.outcome === "submitted" ? "grade-A" : l.outcome === "needs_you" ? "grade-C" : l.outcome === "paused" || l.outcome === "error" ? "grade-F" : ""}`}>{OUTCOME[l.outcome] ?? l.outcome}</span></td>
+                <td><a href={`https://www.linkedin.com/jobs/view/${l.job_id.split(":")[1]}/`} target="_blank" rel="noreferrer">{l.title ?? l.job_id}</a> <span className="muted">{l.company}</span>
+                  {l.detail && <div className="muted">{l.detail}</div>}
+                  {l.answers?.length ? <details><summary>What was sent ({l.answers.length} answers)</summary>{l.answers.map((a) => <div key={a.question}><b>{a.question}</b>: {a.answer}</div>)}</details> : null}
+                </td>
+              </tr>))}</tbody></table>
+          </details>
+        ) : null}
       </div>
 
       <div className="card">
