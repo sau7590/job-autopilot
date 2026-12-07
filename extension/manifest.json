@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Job Autopilot Apply Helper",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Fills LinkedIn Easy Apply forms from your Job Autopilot answers and resume, and stops before Submit.",
   "permissions": [
     "storage",

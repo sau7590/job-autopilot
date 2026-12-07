@@ -67,10 +67,11 @@ async function autoTick() {
     await store({ autoTask: null });
     await call({ path: "/api/helper/auto", method: "POST", body: { action: "result", linkedinId: autoTask.linkedinId, outcome: "error", detail: "Timed out after 10 minutes." } }).catch(() => null);
   }
-  if (Date.now() < autoNextAt) return;
+  // Checks in every 2 minutes (the page shows whether the helper is running); "Apply now" skips the wait.
   const r = await call({ path: "/api/helper/auto" }).catch(() => null);
   if (!r?.ok || !r.data.enabled || r.data.paused) return;
-  if (!r.data.next) { await store({ autoNextAt: Date.now() + 15 * 60e3 }); return; }
+  if (Date.now() < autoNextAt && !(r.data.runNow > 0 && autoNextAt - Date.now() > 5 * 60e3)) return;
+  if (!r.data.next) return;
   const linkedinId = r.data.next.id.split(":")[1];
   await call({ path: "/api/helper/auto", method: "POST", body: { action: "start", linkedinId, title: r.data.next.title, company: r.data.next.company } }).catch(() => null);
   const tab = await chrome.tabs.create({ url: r.data.next.url, active: false });

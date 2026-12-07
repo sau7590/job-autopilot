@@ -36,7 +36,7 @@ const METHOD: Record<string, string> = { auto_submit: "Auto-apply", helper_fill:
 /** What is happening right now: is the helper running, is it applying, and what went in today. */
 function LiveView({ st, recent, log }: { st: AutoStatus | null; recent: Recent[]; log: Log[] }) {
   const seenMin = st?.helperSeenAt ? (Date.now() - new Date(st.helperSeenAt).getTime()) / 6e4 : null;
-  const helper = seenMin === null ? "The helper hasn't checked in yet. Update it to version 1.5.1 and keep Chrome open."
+  const helper = seenMin === null ? "The helper hasn't checked in yet. Update it to version 1.5.2 and keep Chrome open."
     : seenMin < 5 ? `The helper is running in your Chrome (checked in ${Math.max(0, Math.round(seenMin))} min ago).`
     : `The helper last checked in ${ago(st!.helperSeenAt)}. Chrome may be closed, or the helper needs reloading.`;
   const auto = !st ? "Loading…" : st.current ? null : st.reason ? `Not applying: ${st.reason}` : "On, waiting for the next random gap before the next application.";
@@ -138,6 +138,7 @@ export default function EasyApply() {
   const [paceDirty, setPaceDirty] = useState(false);
   const auto: AutoApply = { ...DEFAULT_AUTO, ...(s?.autoApply ?? {}) };
   const [autoDirty, setAutoDirty] = useState(false);
+  const [runNowN, setRunNowN] = useState(3);
   const editAuto = (patch: Partial<AutoApply>) => { setS((x) => (x ? { ...x, autoApply: { ...auto, ...patch } } : x)); setAutoDirty(true); };
   const autoStatus = useData(() => apiGet<AutoStatus>("/api/helper/auto").then((data) => ({ data, error: null }), (e) => ({ data: null, error: (e as Error).message })));
   const log = useData(() => supabase().from("auto_apply_log").select("id, job_id, title, company, at, outcome, detail, answers").order("at", { ascending: false }).limit(40));
@@ -281,7 +282,13 @@ export default function EasyApply() {
             {auto.enabled && !auto.pausedReason && <button className="danger" onClick={() => saveAuto({ ...auto, pausedReason: "Stopped by you", pausedAt: new Date().toISOString() }, "Auto-apply stopped. Nothing more will be sent.")}>Stop now</button>}
             {auto.enabled && auto.pausedReason && <button className="primary" onClick={() => saveAuto({ ...auto, pausedReason: undefined, pausedAt: undefined }, "Auto-apply resumed.")}>Resume</button>}
             {!auto.enabled && <button className="primary" onClick={() => saveAuto({ ...auto, enabled: true, pausedReason: undefined, pausedAt: undefined }, "Auto-apply is on. It runs while Chrome is open on your computer.")}>Turn on</button>}
-            {auto.enabled && <button onClick={() => saveAuto({ ...auto, enabled: false }, "Auto-apply is off.")}>Turn off</button>}
+            {auto.enabled && <button onClick={() => saveAuto({ ...auto, enabled: false, runNowLeft: 0 }, "Auto-apply is off.")}>Turn off</button>}
+            {!auto.pausedReason && <span className="row">
+              <select value={runNowN} onChange={(e) => setRunNowN(Number(e.target.value))}>{[1, 3, 5, 10].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+              <button title="Applies to this many approved jobs right away, a few minutes apart, even outside your hours. The daily range, job rules and pauses still apply."
+                onClick={() => saveAuto({ ...auto, runNowLeft: runNowN, runNowUntil: new Date(Date.now() + 2 * 36e5).toISOString() }, `Applying to ${runNowN} now, a few minutes apart. Keep Chrome open; watch Right now above.`)}>Apply now</button>
+              {(auto.runNowLeft ?? 0) > 0 && <button className="link-inline" onClick={() => saveAuto({ ...auto, runNowLeft: 0 }, "Apply now cancelled.")}>Cancel</button>}
+            </span>}
           </div>
         </div>
         {auto.pausedReason && <p className="err small">Paused: {auto.pausedReason}{auto.pausedAt ? ` (${ago(auto.pausedAt)})` : ""}. If LinkedIn showed a warning, check your account before resuming.</p>}

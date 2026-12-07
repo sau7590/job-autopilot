@@ -39,17 +39,20 @@ export async function GET(req: Request) {
       .order("status", { ascending: true }).order("score", { ascending: false, nullsFirst: false }).limit(300);
     const queue = (jobs ?? []).filter((j) => !triedIds.has(j.id));
     const left = Math.max(0, target - (doneToday ?? 0));
-    const within = inHours(auto, now, tz);
+    // "Apply now" overrides the hours (not the daily target, the job rules, or a pause) for a few applications.
+    const runNow = (auto.runNowLeft ?? 0) > 0 && !!auto.runNowUntil && new Date(auto.runNowUntil) > now;
+    const within = runNow || inHours(auto, now, tz);
     const { data: current } = await db.from("auto_apply_log").select("job_id, title, company, at").eq("user_id", userId).eq("outcome", "in_progress")
       .gte("at", new Date(now.getTime() - 11 * 60e3).toISOString()).order("at", { ascending: false }).limit(1).maybeSingle();
-    const reason = !auto.enabled ? "Auto-apply is off." : auto.pausedReason ? `Paused: ${auto.pausedReason}`
+    const reason = auto.pausedReason ? `Paused: ${auto.pausedReason}` : !auto.enabled && !runNow ? "Auto-apply is off."
+      : runNow ? (!left ? `Today's ${target} are done.` : !queue.length ? "No approved Easy Apply jobs waiting." : "")
       : auto.startHour === auto.endHour ? "Your start and end hours are the same, so there are no hours to apply in. Pick an end hour after the start hour."
       : !within ? "Outside your auto-apply hours."
       : !left ? `Today's ${target} are done.` : !queue.length ? "No approved Easy Apply jobs waiting." : "";
     const next = !reason ? queue[0] : null;
     return cors(Response.json({
-      enabled: auto.enabled, paused: auto.pausedReason ?? null, inHours: within, helperSeenAt: auto.helperSeenAt ?? null, current: current ?? null, target, doneToday: doneToday ?? 0, queued: queue.length, reason,
-      gapMinutes: within && left ? nextGapMinutes(left, hoursLeft(auto, now, tz)) : null,
+      enabled: auto.enabled || runNow, runNow: runNow ? auto.runNowLeft : 0, paused: auto.pausedReason ?? null, inHours: within, helperSeenAt: auto.helperSeenAt ?? null, current: current ?? null, target, doneToday: doneToday ?? 0, queued: queue.length, reason,
+      gapMinutes: runNow ? 2 + Math.round(Math.random() * 3) : within && left ? nextGapMinutes(left, hoursLeft(auto, now, tz)) : null,
       next: next ? { id: next.id, title: next.title, company: next.company, score: next.score, url: `https://www.linkedin.com/jobs/view/${next.id.split(":")[1]}/` } : null,
     }));
   } catch (e) {
@@ -98,6 +101,8 @@ export async function POST(req: Request) {
         resume_version: job.track, tailored: { ...(job.tailored ?? {}), submitted_answers: answers }, next_step: "Follow up if no reply",
         follow_up_on: new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10) });
       await db.from("jobs").update({ status: "applied", status_at: now }).eq("user_id", userId).eq("id", jobId);
+      const { settings, auto } = await load(db, userId);
+      if ((auto.runNowLeft ?? 0) > 0) await db.from("profiles").update({ settings: { ...settings, autoApply: { ...auto, runNowLeft: (auto.runNowLeft ?? 1) - 1 } } }).eq("user_id", userId);
     }
     if (b.outcome === "external" && job) await db.from("jobs").update({ easy_apply: false, easy_apply_source: "helper_external" }).eq("user_id", userId).eq("id", jobId);
     if (b.outcome === "applied_before" && job && job.status !== "applied") await db.from("jobs").update({ status: "applied", status_at: now }).eq("user_id", userId).eq("id", jobId);
