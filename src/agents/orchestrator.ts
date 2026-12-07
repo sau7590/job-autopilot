@@ -3,7 +3,8 @@ import type { Fetcher } from "@/lib/http";
 import { fetchGreenhouse } from "./sources/greenhouse";
 import { fetchLever } from "./sources/lever";
 import { fetchAshby } from "./sources/ashby";
-import { APIFY_ACTORS, careerPagesInput, mapCareerPageJob, linkedinJobsInput, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor as runApifyActor, ApifyCreditError } from "./sources/apify";
+import { APIFY_ACTORS, careerPagesInput, mapCareerPageJob, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor as runApifyActor, ApifyCreditError, linkedinRuleUrl, indeedInput, mapIndeedJob, placeLabel } from "./sources/apify";
+import { DEFAULT_RULES } from "@/config/defaults";
 import { fetchWorkday } from "./sources/workday";
 import { fetchSmartRecruiters } from "./sources/smartrecruiters";
 import { applyRules, dedupe, priority, titleReason } from "./filter";
@@ -20,6 +21,8 @@ export interface SourceRunLog {
   relevant?: number;
   error?: string;
   ms: number;
+  /** The discovery rule this line ran, e.g. "rule:r1". */
+  ruleId?: string;
 }
 
 export interface ScanResult {
@@ -41,6 +44,8 @@ export interface ScanResult {
   pending: Job[];
   /** Found but filtered out, with the reason, so the portal can show everything that was looked at. */
   filtered: { job: Job; reason: string }[];
+  /** Unique jobs (new or seen before) that pass your filters: the real size of your market right now. */
+  passedAll: number;
 }
 
 export interface ScanDeps {
@@ -57,6 +62,10 @@ export interface ScanDeps {
   backlog?: Job[];
   /** When LinkedIn job search last ran OK; it is skipped until linkedinJobsEveryHours have passed. */
   lastLinkedinJobsAt?: string | null;
+  /** When the Indeed search last ran OK; same rule as LinkedIn. */
+  lastIndeedAt?: string | null;
+  /** Manual or forced scan: run LinkedIn and Indeed now even if they ran within linkedinJobsEveryHours. */
+  forceSearch?: boolean;
   /** Apify spend so far this calendar month, checked against settings.apifyMonthlyBudgetUsd. */
   apifySpentThisMonthUsd?: number;
   /** Cap on LLM calls per scan (budget guard). */
@@ -104,7 +113,7 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
     const fn = atsFns[c.ats as keyof typeof atsFns];
     const [res, ms, error] = await timed(() => fn(c, fetcher));
     logs.push({ source: c.ats as SourceName, target: c.slug, ok: !error, count: res?.length ?? 0, error, ms });
-    if (res) jobs.push(...res);
+    if (res) jobs.push(...res.map((j) => ({ ...j, ruleId: j.ruleId ?? "watchlist" })));
   });
 
   let apifyCost = 0;
@@ -123,34 +132,53 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       try { return await runApifyActor(actor, input, tok, f, timeout, poll, (usd) => { apifyCost += usd; }); }
       catch (e) { if (e instanceof ApifyCreditError) outOfCredit = e; throw e; }
     };
-    // LinkedIn job search goes first: it is the cheapest per useful job, so it gets the budget before the others.
-    const sinceLi = deps.lastLinkedinJobsAt ? ((deps.now ?? new Date()).getTime() - new Date(deps.lastLinkedinJobsAt).getTime()) / 36e5 : Infinity;
-    if (s.sources.linkedin_jobs && sinceLi < (s.linkedinJobsEveryHours || 24) - 0.5) {
-      logs.push({ source: "linkedin_jobs", target: `skipped: last ran ${sinceLi.toFixed(1)}h ago, runs every ${s.linkedinJobsEveryHours || 24}h`, ok: true, count: 0, ms: 0 });
-    } else if (s.sources.linkedin_jobs && overBudget()) {
-      skipBudget("linkedin_jobs");
-    } else if (s.sources.linkedin_jobs) {
-      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinJobs, linkedinJobsInput(s), token, fetcher, 1500));
-      const mapped = (items ?? []).map(mapLinkedinJob).filter((j): j is Job => !!j);
-      logs.push({ source: "linkedin_jobs", target: `your titles in Dallas-Fort Worth, your other places and remote US, last ${(s.linkedinJobsEveryHours || 24) + 4}h (up to ${s.linkedinJobsMaxResults || 150} results)`, ok: !error, count: mapped.length, error, ms });
-      jobs.push(...mapped);
-    }
+    // Discovery rules run first: LinkedIn is the cheapest per useful job, Indeed costs almost nothing.
+    const now = (deps.now ?? new Date()).getTime();
+    const every = s.linkedinJobsEveryHours || 24;
+    const rules = (s.discoveryRules?.length ? s.discoveryRules : DEFAULT_RULES).filter((r) => r.enabled && r.keywords.trim());
+    const ruleLabel = (r: (typeof rules)[number]) => `Rule #${r.n}: ${r.keywords} · ${placeLabel(r.place)}${r.easyApplyOnly ? " · Easy Apply only" : ""}`;
+    const searchSource = async (source: "linkedin_jobs" | "indeed", lastAt: string | null | undefined, run: (r: (typeof rules)[number], hours: number) => Promise<Job[]>) => {
+      const mine = rules.filter((r) => (source === "indeed" ? r.sources.indeed : r.sources.linkedin));
+      if (!s.sources[source] || !mine.length) return;
+      const since = lastAt ? (now - new Date(lastAt).getTime()) / 36e5 : Infinity;
+      if (since < every - 0.5 && !deps.forceSearch) {
+        logs.push({ source, target: `skipped: last ran ${since.toFixed(1)}h ago, runs every ${every}h`, ok: true, count: 0, ms: 0 });
+        return;
+      }
+      await pool(mine, 4, async (r) => {
+        if (overBudget()) { skipBudget(source); return; }
+        // Ask only for what is new since the last run (plus 4 hours of overlap), never more than the rule's own window.
+        const hours = Math.max(1, Math.min(r.postedWithinDays * 24, since + 4));
+        const [res, ms, error] = await timed(() => run(r, hours));
+        logs.push({ source, target: ruleLabel(r), ok: !error, count: res?.length ?? 0, error, ms, ruleId: `rule:${r.id}` });
+        if (res) jobs.push(...res);
+      });
+    };
+    await searchSource("linkedin_jobs", deps.lastLinkedinJobsAt, async (r, hours) =>
+      (await runActor(APIFY_ACTORS.linkedinJobs, { urls: [linkedinRuleUrl(r, hours)], scrapeCompany: false, limitPerSource: r.maxResults }, token, fetcher, 600))
+        .map((it) => mapLinkedinJob(it, `rule:${r.id}`)).filter((j): j is Job => !!j));
+    await searchSource("indeed", deps.lastIndeedAt, async (r, hours) =>
+      (await runActor(APIFY_ACTORS.indeedJobs, indeedInput(r, hours / 24), token, fetcher, 600))
+        .map((it) => mapIndeedJob(it, `rule:${r.id}`)).filter((j): j is Job => !!j));
     const domains = deps.watchlist.filter((c) => c.ats === "other").map((c) => c.slug);
     if (s.sources.career_pages && domains.length && overBudget()) skipBudget("career_pages");
     else if (s.sources.career_pages && domains.length) {
       const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.careerPages, careerPagesInput(domains, s), token, fetcher, 600));
-      const mapped = (items ?? []).map(mapCareerPageJob).filter((j): j is Job => !!j);
+      const mapped = (items ?? []).map((it) => mapCareerPageJob(it)).filter((j): j is Job => !!j).map((j) => ({ ...j, ruleId: "career_sites" }));
       logs.push({ source: "career_pages", target: `${domains.length} company career sites (new jobs only)`, ok: !error, count: mapped.length, error, ms });
       jobs.push(...mapped);
     }
     if (s.sources.linkedin_posts) {
       const authors = deps.connections.map((c) => c.url).filter(Boolean).slice(0, 200);
-      const runs: [string, string[]][] = [["public hiring posts matching your searches, last 24h", []]];
-      if (authors.length) runs.push([`hiring posts by ${authors.length} of your connections, last 24h`, authors]);
+      // Your own connections first: their posts are warm leads.
+      const runs: [string, string[]][] = [];
+      if (authors.length) runs.push([`hiring posts by ${authors.length} of your 1st-degree connections, last 24h`, authors]);
+      runs.push(["public hiring posts matching your searches, last 24h", []]);
       for (const [target, who] of runs) {
         if (overBudget()) { skipBudget("linkedin_posts"); break; }
         const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, who), token, fetcher));
-        const mapped = (items ?? []).map(mapLinkedinPost).filter((j): j is Job => !!j);
+        const ruleId = who.length ? "posts:connections" : "posts:public";
+        const mapped = (items ?? []).map((it) => mapLinkedinPost(it)).filter((j): j is Job => !!j).map((j) => ({ ...j, ruleId }));
         logs.push({ source: "linkedin_posts", target, ok: !error, count: mapped.length, error, ms });
         jobs.push(...mapped);
       }
@@ -175,8 +203,12 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
     relevantBy.set(key, (relevantBy.get(key) ?? 0) + 1);
   }
   for (const l of logs) if (l.ok && ATS_SOURCES.has(l.source)) l.relevant = relevantBy.get(`${l.source}:${l.target}`) ?? 0;
-  const fresh = unique.filter((j) => !deps.seenIds.has(j.id));
-  const { kept, dropped } = applyRules(fresh, deps.settings, now);
+  // Filters run on every unique job, so "fit your filters" is the size of the market right now, not only what is new.
+  const all = applyRules(unique, deps.settings, now);
+  const isNew = (j: Job) => !deps.seenIds.has(j.id);
+  const fresh = unique.filter(isNew);
+  const kept = all.kept.filter(isNew);
+  const dropped = all.dropped.filter((d) => isNew(d.job));
   const droppedCounts: Record<string, number> = {};
   for (const d of dropped) droppedCounts[d.reason] = (droppedCounts[d.reason] ?? 0) + 1;
 
@@ -219,6 +251,7 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
     scoreErrors: { count: errors.length, samples: [...new Set(errors.map((e) => e.slice(0, 300)))].slice(0, 5) },
     pending,
     filtered: [...dropped, ...duplicates],
+    passedAll: all.kept.length,
     apifyCostUsd,
   };
 }

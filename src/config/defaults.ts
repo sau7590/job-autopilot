@@ -1,4 +1,4 @@
-import type { SearchSettings, Track, WatchCompany, TrackId } from "@/lib/types";
+import type { DiscoveryRule, SearchSettings, Track, WatchCompany, TrackId } from "@/lib/types";
 
 export const DEFAULT_TRACKS: Track[] = [
   {
@@ -41,6 +41,28 @@ export const DEFAULT_TRACKS: Track[] = [
   },
 ];
 
+const rule = (n: number, keywords: string, place: string, extra: Partial<DiscoveryRule> = {}): DiscoveryRule => ({
+  id: `r${n}`, n, keywords, place, postedWithinDays: 7, easyApplyOnly: false, sources: { linkedin: true, indeed: true }, maxResults: 15, enabled: true, ...extra,
+});
+
+/**
+ * Starting discovery rules: the core titles of both tracks, remote across the US and around Dallas-Fort Worth.
+ * At 15 LinkedIn results each, a daily run costs at most about $0.30 on LinkedIn and under $0.05 on Indeed.
+ */
+export const DEFAULT_RULES: DiscoveryRule[] = [
+  rule(1, "Forward Deployed Engineer", "remote_us"),
+  rule(2, "Forward Deployed Engineer", "dfw"),
+  rule(3, "Applied AI Engineer", "remote_us"),
+  rule(4, "AI Engineering Manager", "remote_us"),
+  rule(5, "AI Engineering Manager", "dfw"),
+  rule(6, "Machine Learning Manager", "remote_us"),
+  rule(7, "Data Science Manager", "dfw"),
+  rule(8, "AI Solutions Architect", "remote_us"),
+  // LinkedIn only, Easy Apply only: every job these find is known to be Easy Apply.
+  rule(9, "Forward Deployed Engineer", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(10, "AI Engineering Manager", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+];
+
 export const DEFAULT_SETTINGS: SearchSettings = {
   tracks: DEFAULT_TRACKS,
   includeKeywords: ["llm", "genai", "generative ai", "agentic", "machine learning", "ai platform", "mlops", "llmops"],
@@ -48,12 +70,14 @@ export const DEFAULT_SETTINGS: SearchSettings = {
   locations: ["Dallas", "Plano", "Irving", "Frisco", "Fort Worth", "Richardson", "Addison", "Westlake", "Las Colinas", "Texas"],
   allowRemote: true,
   remoteCountry: "United States",
-  maxPostingAgeDays: 21,
+  maxPostingAgeDays: 14,
   blockedCompanies: [],
   scoreThreshold: 55,
   autoApproveThreshold: null,
   cadenceHours: 3,
-  maxScoresPerScan: 150,
+  maxScoresPerScan: 400,
+  discoveryRules: DEFAULT_RULES,
+  autoScan: true,
   linkedinJobsEveryHours: 24,
   linkedinJobsMaxResults: 150,
   linkedinEasyApplyOnly: false,

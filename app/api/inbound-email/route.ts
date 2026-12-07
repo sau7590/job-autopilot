@@ -120,5 +120,5 @@ async function recordConfirmation(db: Db, userId: string, e: IncomingEmail, c: I
  * the rest are kept as filtered with the reason. Jobs already in your list are left as they are.
  */
 async function saveAlertJobs(db: Db, userId: string, emails: IncomingEmail[]): Promise<number> {
-  return saveFoundJobs(db, userId, emails.flatMap((e) => jobsFromAlert(e)), "From a job alert email. Not scored yet.");
+  return saveFoundJobs(db, userId, emails.flatMap((e) => jobsFromAlert(e)), "From a job alert email. Not scored yet.", (j) => `alert:${j.source === "indeed" ? "indeed" : "linkedin"}`);
 }

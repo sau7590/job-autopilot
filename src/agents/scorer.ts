@@ -79,6 +79,9 @@ export class Scorer {
     private model = process.env.SCORER_MODEL || "claude-opus-5-5",
   ) {}
 
+  /** Tokens used so far, for the scan log. */
+  usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 };
+
   async score(job: Job): Promise<ScoreResult | null> {
     const response = await this.client.beta.messages.parse({
       model: this.model,
@@ -88,6 +91,12 @@ export class Scorer {
       system: [{ type: "text", text: buildSystemPrompt(this.ctx), cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: buildJobPrompt(job) }],
     });
+    const u = response.usage;
+    if (u) {
+      this.usage.input += u.input_tokens ?? 0; this.usage.output += u.output_tokens ?? 0;
+      this.usage.cacheRead += u.cache_read_input_tokens ?? 0; this.usage.cacheWrite += u.cache_creation_input_tokens ?? 0;
+    }
+    this.usage.calls++;
     if (response.stop_reason === "refusal" || !response.parsed_output) return null;
     const o = response.parsed_output;
     // Constraints are enforced here, not in the schema, so a slightly long list never fails the parse.

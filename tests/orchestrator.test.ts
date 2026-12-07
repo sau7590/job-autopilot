@@ -29,7 +29,9 @@ describe("orchestrator end to end (sample data, no network, no LLM)", () => {
     expect(r.fetched).toBe(8);
     expect(r.afterDedupe).toBe(7); // Lever "Senior Manager, ML" duplicates Greenhouse 103
     expect(r.newJobs).toBe(6); // abc-1 already seen
-    expect(r.dropped).toEqual({ "excluded title keyword": 1, "title not relevant": 1, "not senior": 1 }); // an old-dated ATS listing is still open, so it is kept
+    expect(r.dropped).toEqual({ "excluded title keyword": 1, "title not relevant": 1, "not senior": 1, "too old": 1 }); // Ashby x2 was posted 34 days ago
+    expect(r.passedAll).toBe(r.passedRules); // the only seen job (Lever abc-1) is over a year old
+    expect(r.scored.every((x) => x.job.ruleId === "watchlist")).toBe(true);
     const fde = r.scored.find((s) => s.job.title.startsWith("Forward"))!;
     expect(fde.referrals.map((c) => c.firstName)).toEqual(["Priya"]);
     expect(fde.score).toBe(92); // 84 + 5 referral + 3 fresh
@@ -40,7 +42,7 @@ describe("orchestrator end to end (sample data, no network, no LLM)", () => {
     const r = await runScan({ ...deps(), maxScoresPerScan: 1 });
     expect(r.scored).toHaveLength(1);
     expect(r.pending).toHaveLength(r.passedRules - 1); // the rest wait for the next scan
-    expect(r.filtered.map((f) => f.reason).sort()).toEqual(["excluded title keyword", "not senior", "title not relevant"]);
+    expect(r.filtered.map((f) => f.reason).sort()).toEqual(["excluded title keyword", "not senior", "title not relevant", "too old"]);
   });
 
   it("scores jobs left waiting by an earlier scan", async () => {

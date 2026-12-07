@@ -13,6 +13,7 @@ interface AshbyJob {
   publishedAt?: string;
   descriptionPlain?: string;
   isListed?: boolean;
+  employmentType?: string;
   compensation?: {
     summaryComponents?: { compensationType?: string; interval?: string; minValue?: number; maxValue?: number }[];
   };
@@ -41,6 +42,7 @@ export async function fetchAshby(company: WatchCompany, fetcher?: Fetcher): Prom
         applyUrl: j.applyUrl ?? j.jobUrl,
         description: j.descriptionPlain ?? "",
         postedAt: j.publishedAt,
+        employmentType: j.employmentType,
         salaryMin: salary?.minValue,
         salaryMax: salary?.maxValue,
         ats: "ashby",

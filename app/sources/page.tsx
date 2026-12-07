@@ -6,7 +6,11 @@ import { useData } from "@/ui/hooks";
 import { ago } from "@/ui/Shell";
 import type { SourceRunLog } from "@/agents/orchestrator";
 
-type Run = { id: number; started_at: string; finished_at: string; fetched: number; new_jobs: number; passed_rules: number; scored: number; dropped: Record<string, number>; source_logs: SourceRunLog[] };
+type Run = {
+  id: number; started_at: string; finished_at: string; fetched: number; after_dedupe: number; new_jobs: number; passed_rules: number; passed_all: number | null; scored: number;
+  dropped: Record<string, number>; source_logs: SourceRunLog[]; trigger: string | null; sources_run: string[] | null; apify_cost_usd: number | null;
+  llm_tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; calls: number } | null;
+};
 type WL = { name: string; ats: string; slug: string };
 type JobLite = { company: string; status: string };
 
@@ -109,8 +113,30 @@ export default function Sources() {
       {targets.length > 40 && !showAll && <button style={{ marginTop: 8 }} onClick={() => setShowAll(true)}>Show all {targets.length}</button>}
 
       <h2>Scan history</h2>
-      <table><thead><tr><th>Started</th><th>Found</th><th>New</th><th>Fit filters</th><th>Scored</th></tr></thead>
-        <tbody>{runs.map((r) => <tr key={r.id}><td>{ago(r.started_at)}</td><td>{r.fetched?.toLocaleString()}</td><td>{r.new_jobs?.toLocaleString()}</td><td>{r.passed_rules}</td><td>{r.scored}</td></tr>)}</tbody></table>
+      <p className="small muted">Each row is one scan. Raw openings are re-read on every scan, so don't add rows up: the same jobs appear in each.</p>
+      <table><thead><tr><th>Started</th><th>Finished</th><th>How</th><th>Sources with results</th><th>Raw openings</th><th>Unique</th><th>Fit filters</th><th>New</th><th>Scored</th><th>Apify cost</th><th>Claude tokens</th></tr></thead>
+        <tbody>{runs.map((r) => {
+          const found = new Map<string, number>();
+          for (const l of r.source_logs ?? []) if (l.count) found.set(l.source, (found.get(l.source) ?? 0) + l.count);
+          const t = r.llm_tokens;
+          return (
+            <tr key={r.id}>
+              <td className="small">{when(r.started_at)}</td>
+              <td className="small">{r.finished_at ? `${Math.round((new Date(r.finished_at).getTime() - new Date(r.started_at).getTime()) / 60000)} min later` : "–"}</td>
+              <td className="small">{r.trigger === "manual" ? "Manual" : "Scheduled"}</td>
+              <td className="small">{[...found].map(([k, n]) => `${SOURCE_LABEL[k] ?? k} ${n.toLocaleString()}`).join(", ") || "–"}</td>
+              <td>{r.fetched?.toLocaleString()}</td>
+              <td>{r.after_dedupe?.toLocaleString() ?? "–"}</td>
+              <td>{r.passed_all?.toLocaleString() ?? <span className="muted">–</span>}</td>
+              <td>{r.passed_rules?.toLocaleString()}</td>
+              <td>{r.scored}</td>
+              <td className="small">${Number(r.apify_cost_usd ?? 0).toFixed(2)}</td>
+              <td className="small">{t ? `${t.calls} calls, ${Math.round((t.input + t.cacheRead + t.cacheWrite) / 1000)}k in, ${Math.round(t.output / 1000)}k out` : <span className="muted">–</span>}</td>
+            </tr>
+          );
+        })}</tbody></table>
     </>
   );
 }
+
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

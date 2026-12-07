@@ -41,8 +41,42 @@ export function nationwide(location: string): boolean {
   return location.split(/[;|]/).some((part) => NATIONWIDE.test(part.trim()));
 }
 
-/** Sources that list only jobs that are open right now; their "posted" date is often months old even when the job was just reposted. */
-const LIVE_LISTINGS = new Set(["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "career_pages", "manual"]);
+/** Added by hand: you chose it, so the age check doesn't apply. */
+const NO_AGE_CHECK = new Set(["manual"]);
+
+/** "Remote (Canada)", "must be located in the UK", "based in EMEA": the job says it is for people outside the US. */
+const PLACE_REQUIREMENT = /\b(?:must|need to|needs to|required to|should|you(?:'|’)ll|you will|candidates?|applicants?)\s+(?:be\s+)?(?:located|based|reside|residing|living|live)\s+(?:with)?in\s+(?:the\s+|one of the following[^:]*:\s*)?([^.;\n]{3,60})/gi;
+const REMOTE_IN = /\bremote\s*(?:[-–(,:]\s*|\s+(?:with)?in\s+(?:the\s+)?)([A-Za-z][A-Za-z .&]{1,40})/gi;
+const REGION_IN_TITLE = /\b(emea|apac|latam|anz|dach|nordics|benelux|uk&?i)\b/i;
+
+/**
+ * A job not open to people in the United States: its location names only foreign places, its title names a foreign
+ * region or city ("FDE, EMEA", "AI Lead - London"), or its description limits it to people outside the US
+ * ("Remote - Canada", "must be based in the UK"). A location in the US always wins.
+ */
+export function notInUs(job: Pick<Job, "title" | "location" | "description">): boolean {
+  const loc = job.location ?? "";
+  const usLoc = !!loc && US_HINT.test(loc.replace(/\b(uk|ae|in|ca)\b/gi, ""));
+  if (foreignOnly(loc)) return true;
+  if (usLoc) return false;
+  const title = job.title.replace(/\(.*?hiring post by.*?\)/i, "");
+  if (REGION_IN_TITLE.test(title) || (FOREIGN.test(title) && !US_HINT.test(title.replace(/\b(uk|ae|in|ca|us)\b/gi, "")))) return true;
+  const text = (job.description ?? "").slice(0, 8000);
+  const places = [...text.matchAll(PLACE_REQUIREMENT), ...text.matchAll(REMOTE_IN)].map((m) => m[1]);
+  const foreign = places.filter((p) => FOREIGN.test(p) && !US_HINT.test(p.replace(/\b(uk|ae|in|ca)\b/gi, "")));
+  const us = places.filter((p) => /\b(united states|u\.s\.?|usa?|north america|americas)\b/i.test(p));
+  return foreign.length > 0 && us.length === 0;
+}
+
+/** Contract, part-time, temporary and internship roles, from the posting's job type or its title. */
+const NOT_FULL_TIME = /\b(contract(or)?|contract[- ]to[- ]hire|part[- ]time|temporary|temp|intern(ship)?|freelance|fixed[- ]term|seasonal|c2c|corp[- ]to[- ]corp|1099|per diem)\b/i;
+export function notFullTime(job: Pick<Job, "title" | "employmentType" | "description">): boolean {
+  if (job.employmentType && !/full|permanent|regular/i.test(job.employmentType) && NOT_FULL_TIME.test(job.employmentType)) return true;
+  if (NOT_FULL_TIME.test(job.title)) return true;
+  // Only the plainest wording in a description counts; "work with contractors" or "our contract manufacturing" doesn't.
+  return /\b(this is an?|is an?|position type:?|job type:?|employment type:?)\s*(\d+[- ]month\s+)?(contract|part[- ]time|temporary|fixed[- ]term)\b(?!\s*(manufactur|research|organization))/i
+    .test((job.description ?? "").slice(0, 6000));
+}
 
 const titleWordsOf = (s: SearchSettings) => new Set(s.tracks.flatMap((t) => t.titles).map((t) => t.toLowerCase())
   .flatMap((t) => t.split(/\s+/)).filter((w) => w.length > 2 && !["and", "the", "of"].includes(w)));
@@ -78,11 +112,12 @@ export function applyRules(jobs: Job[], s: SearchSettings, now = new Date()): Fi
       const t = titleReason(job, s, titleWords);
       if (t) return t;
       // "Remote" in a job outside the US (Europe, India, Canada...) is not remote for a US-based search.
-      if (/united states|^us$|usa/i.test(s.remoteCountry) && foreignOnly(job.location)) return "location";
+      if (/united states|^us$|usa/i.test(s.remoteCountry) && notInUs(job)) return "outside the US";
+      if (notFullTime(job)) return "not full-time";
       const locOk =
         (s.allowRemote && (job.remote || nationwide(job.location))) || locs.some((l) => job.location.toLowerCase().includes(l)) || job.location === "";
       if (!locOk) return "location";
-      if (job.postedAt && !LIVE_LISTINGS.has(job.source)) {
+      if (job.postedAt && !NO_AGE_CHECK.has(job.source)) {
         const age = (now.getTime() - new Date(job.postedAt).getTime()) / 864e5;
         if (age > s.maxPostingAgeDays) return "too old";
       }

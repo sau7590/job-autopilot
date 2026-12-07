@@ -42,15 +42,34 @@ describe("dedupe and filter agent", () => {
     ]);
   });
 
-  it("keeps old-dated live listings and nationwide roles (the missed Databricks AI FDE case)", () => {
+  it("drops company-board listings older than the cutoff (14 days by default) and keeps nationwide roles", () => {
+    const old = applyRules([job({ title: "AI Engineer – Forward Deployed Engineering (AI FDE)", location: "United States", remote: false, postedAt: "2026-05-13T12:00:00Z" })], DEFAULT_SETTINGS, now);
+    expect(old.dropped[0].reason).toBe("too old");
     const { kept } = applyRules([
-      job({ title: "AI Engineer – Forward Deployed Engineering (AI FDE)", location: "United States", remote: false, postedAt: "2026-05-13T12:00:00Z" }),
+      job({ title: "AI Engineer – Forward Deployed Engineering (AI FDE)", location: "United States", remote: false }),
       job({ title: "Staff Forward Deployed Engineer", location: "USCA", remote: false }),
       job({ title: "Sr. Forward Deployed Engineer", location: "Central - United States", remote: false }),
     ], DEFAULT_SETTINGS, now);
     expect(kept).toHaveLength(3);
     const { dropped } = applyRules([job({ title: "Sr. Forward Deployed Engineer", location: "London, United Kingdom", remote: false })], DEFAULT_SETTINGS, now);
-    expect(dropped[0].reason).toBe("location");
+    expect(dropped[0].reason).toBe("outside the US");
+  });
+
+  it("drops remote jobs meant for people outside the US", () => {
+    const reasons = (p: Partial<Job>) => applyRules([job(p)], DEFAULT_SETTINGS, now).dropped.map((d) => d.reason);
+    expect(reasons({ title: "Forward Deployed Engineer", location: "Remote", description: "This role is remote - Canada. You must be located in Canada." })).toEqual(["outside the US"]);
+    expect(reasons({ title: "Forward Deployed Engineer, EMEA", location: "Remote" })).toEqual(["outside the US"]);
+    expect(reasons({ title: "Staff AI Engineer - London", location: "" })).toEqual(["outside the US"]);
+    expect(reasons({ title: "Forward Deployed Engineer", location: "Remote", description: "Candidates must be based in the United States or Canada." })).toEqual([]);
+    expect(reasons({ title: "Forward Deployed Engineer", location: "New York, NY", description: "Teams in London and Toronto." })).toEqual([]);
+  });
+
+  it("keeps only full-time roles", () => {
+    const reasons = (p: Partial<Job>) => applyRules([job(p)], DEFAULT_SETTINGS, now).dropped.map((d) => d.reason);
+    expect(reasons({ title: "Forward Deployed Engineer (Contract)" })).toEqual(["not full-time"]);
+    expect(reasons({ title: "Forward Deployed Engineer", employmentType: "Contract" })).toEqual(["not full-time"]);
+    expect(reasons({ title: "Forward Deployed Engineer", description: "Job type: 6 month contract" })).toEqual(["not full-time"]);
+    expect(reasons({ title: "Forward Deployed Engineer", employmentType: "FullTime", description: "You will manage contractors." })).toEqual([]);
   });
 
   it("lets hiring posts through title rules so Claude can judge them", () => {

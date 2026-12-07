@@ -85,6 +85,8 @@ export function rowToJob(r: Record<string, any>): Job {
     url: r.url, applyUrl: r.apply_url ?? undefined, description: r.description ?? "", postedAt: r.posted_at ?? undefined,
     salaryMin: r.salary_min ?? undefined, salaryMax: r.salary_max ?? undefined, ats: r.ats ?? undefined, easyApply: r.easy_apply ?? undefined,
     ...(r.easy_apply_source ? { easyApplySource: r.easy_apply_source } : {}),
+    ...(r.employment_type ? { employmentType: r.employment_type } : {}),
+    ...(r.rule_id ? { ruleId: r.rule_id } : {}),
   };
 }
 
@@ -93,10 +95,19 @@ export function jobRow(userId: string, j: Job) {
     user_id: userId, id: j.id, source: j.source, title: j.title, company: j.company, location: j.location, remote: j.remote,
     url: j.url, apply_url: j.applyUrl, description: j.description.slice(0, 20000), posted_at: j.postedAt ?? null,
     salary_min: j.salaryMin ?? null, salary_max: j.salaryMax ?? null, ats: j.ats ?? null, easy_apply: j.easyApply ?? null,
+    employment_type: j.employmentType ?? null, rule_id: j.ruleId ?? null,
   };
 }
 
-export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult, threshold: number) {
+export interface ScanMeta {
+  trigger: "scheduled" | "manual";
+  /** Sources this run was allowed to use (a manual scan can pick them). */
+  sources: string[];
+  /** Claude tokens used scoring this scan. */
+  llmTokens: { input: number; output: number; cacheRead: number; cacheWrite: number; calls: number };
+}
+
+export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult, threshold: number, meta?: ScanMeta) {
   const rows = r.scored.map((s) => ({
     ...jobRow(userId, s.job),
     score: s.score, grade: s.grade, track: s.track, reasons: s.reasons, matched_skills: s.matchedSkills,
@@ -130,6 +141,7 @@ export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult
     user_id: userId, started_at: r.startedAt, finished_at: new Date().toISOString(), fetched: r.fetched, after_dedupe: r.afterDedupe,
     new_jobs: r.newJobs, passed_rules: r.passedRules, scored: r.scored.length, auto_approved: r.autoApproved.length,
     dropped: r.dropped, source_logs: r.logs, apify_cost_usd: r.apifyCostUsd ?? 0,
+    passed_all: r.passedAll, trigger: meta?.trigger ?? "scheduled", sources_run: meta?.sources ?? null, llm_tokens: meta?.llmTokens ?? null,
   });
   if (error) throw error;
 }
@@ -210,8 +222,9 @@ export const evidenceOf = (jobs: Job[]) => jobs.flatMap((j) => (j.easyApplySourc
  * Saves jobs found outside a scan (alert emails, a captured search page): the ones that pass the user's filters wait
  * to be scored (pending), the rest are kept as filtered. Returns how many passed.
  */
-export async function saveFoundJobs(db: SupabaseClient, userId: string, jobs: Job[], unscoredNote: string): Promise<number> {
-  if (!jobs.length) return 0;
+export async function saveFoundJobs(db: SupabaseClient, userId: string, found: Job[], unscoredNote: string, ruleId?: (j: Job) => string): Promise<number> {
+  if (!found.length) return 0;
+  const jobs = ruleId ? found.map((j) => ({ ...j, ruleId: j.ruleId ?? ruleId(j) })) : found;
   const { data: prof } = await db.from("profiles").select("settings").eq("user_id", userId).single();
   const settings = { ...DEFAULT_SETTINGS, ...(prof?.settings ?? {}) } as SearchSettings;
   const { kept, dropped } = applyRules(jobs, settings);
