@@ -1,28 +1,26 @@
 "use client";
 import { useState } from "react";
 
-/** Editable list: each item can be edited in place or removed; new items are added below. */
+/** Compact tag box: each item is a pill with ×; type and press Enter (or paste a comma list) to add. */
 export function ListEditor({ items, onChange, placeholder = "Add an item" }: { items: string[]; onChange: (next: string[]) => void; placeholder?: string }) {
   const [draft, setDraft] = useState("");
-  const add = () => {
-    const v = draft.trim();
-    if (v && !items.some((i) => i.toLowerCase() === v.toLowerCase())) onChange([...items, v]);
+  const add = (raw: string) => {
+    const fresh = raw.split(/[,\n]/).map((v) => v.trim()).filter((v) => v && !items.some((i) => i.toLowerCase() === v.toLowerCase()));
+    if (fresh.length) onChange([...items, ...new Set(fresh)]);
     setDraft("");
   };
   return (
-    <div className="list-editor">
+    <div className="tagbox">
       {items.map((item, i) => (
-        <div className="row list-item" key={`${i}-${item}`}>
-          <input defaultValue={item} aria-label={`Edit ${item}`}
-            onBlur={(e) => { const v = e.target.value.trim(); if (v !== item) onChange(v ? items.map((x, j) => (j === i ? v : x)) : items.filter((_, j) => j !== i)); }} />
-          <button title="Remove" aria-label={`Remove ${item}`} onClick={() => onChange(items.filter((_, j) => j !== i))}>Remove</button>
-        </div>
+        <span className="tag" key={`${i}-${item}`}>
+          {item}
+          <button type="button" title={`Remove ${item}`} aria-label={`Remove ${item}`} onClick={() => onChange(items.filter((_, j) => j !== i))}>×</button>
+        </span>
       ))}
-      {items.length === 0 && <div className="muted small">Nothing yet.</div>}
-      <div className="row list-item">
-        <input value={draft} placeholder={placeholder} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} />
-        <button className="primary" onClick={add} disabled={!draft.trim()}>Add</button>
-      </div>
+      <input value={draft} placeholder={placeholder} aria-label={placeholder}
+        onChange={(e) => (e.target.value.includes(",") ? add(e.target.value) : setDraft(e.target.value))}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(draft); } else if (e.key === "Backspace" && !draft && items.length) onChange(items.slice(0, -1)); }}
+        onBlur={() => draft.trim() && add(draft)} />
     </div>
   );
 }

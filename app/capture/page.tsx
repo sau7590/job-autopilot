@@ -37,7 +37,7 @@ export default function Capture() {
         <div className="card">
           <p><b>{result.found}</b> jobs read from the page. <b>{result.kept}</b> fit your filters and will be scored in the next scan
             (or open them and press Score now). {result.filtered > 0 && <>{result.filtered} did not fit your filters and are under Filtered out.</>}</p>
-          <p><Link href="/jobs?tab=pending">See them in Jobs, Awaiting score</Link></p>
+          <p><Link href="/?tab=pending">See them in the Command Center, Not scored yet</Link></p>
           <details><summary className="small">What was read</summary><ul className="small">{result.titles.map((t) => <li key={t}>{t}</li>)}</ul></details>
         </div>
       )}

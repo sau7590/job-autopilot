@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import { api, apiGet, apiUpload, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { ListEditor } from "@/ui/ListEditor";
+import { RunScan } from "@/ui/RunScan";
 import { DEFAULT_SETTINGS, DEFAULT_WATCHLIST } from "@/config/defaults";
 import { normCompany, parseCompanyFollows, parseConnectionsCsv } from "@/agents/referrals";
-import { ANSWER_FIELDS } from "@/lib/answerFields";
 import type { SearchSettings, SourceName } from "@/lib/types";
 
 type Profile = { user_id: string; settings: Partial<SearchSettings>; resumes: Record<string, string>; preferences: string; inbound_secret: string };
@@ -15,7 +15,7 @@ const hourLabel = (h: number) => (h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h ===
 type Check = { ok: boolean; ats: string; slug: string; openings?: number; relevant?: number; examples?: string[]; error?: string; switchedFrom?: { ats: string; slug: string }; note?: string };
 /** "No free job board found (checked …)" is a note from board discovery, not a failure. */
 const isErr = (e?: string | null) => !!e && !e.startsWith("No free job board found");
-type WL = { id: number; name: string; ats: string; slug: string; enabled: boolean; tracks: string[]; last_error?: string | null };
+type WL = { id: number; name: string; ats: string; slug: string; enabled: boolean; tracks: string[]; last_error?: string | null; origin?: string };
 const SOURCE_LABELS: Record<SourceName, string> = {
   greenhouse: "Greenhouse career pages (free feed)", lever: "Lever career pages (free feed)", ashby: "Ashby career pages (free feed)",
   career_pages: "Company careers pages with no job board feed (free; Claude reads at most 15 changed pages a scan)", linkedin_jobs: "LinkedIn job search, no login (Apify)",
@@ -28,7 +28,6 @@ export default function Settings() {
   const [prof, setProf] = useState<Profile | null>(null);
   const [msg, setMsg] = useState("");
   const [loadError, setLoadError] = useState("");
-  const [helperKey, setHelperKey] = useState("");
   const [dirty, setDirty] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
   const wl = useData(() => supabase().from("watchlist").select("*").order("name"));
@@ -67,7 +66,12 @@ export default function Settings() {
   if (!s || !prof) return <p>Loading settings…</p>;
 
   const save = async () => {
-    const { error } = await supabase().from("profiles").update({ settings: s, resumes: prof.resumes, preferences: prof.preferences }).eq("user_id", prof.user_id);
+    // Keep what other pages own (helper answers and key, Easy Apply, discovery rules) as they are now in the database.
+    const { data: cur } = await supabase().from("profiles").select("settings").eq("user_id", prof.user_id).single();
+    const c = (cur?.settings ?? {}) as Partial<SearchSettings>;
+    const merged = { ...s, applicationAnswers: c.applicationAnswers ?? s.applicationAnswers, helperKeyHash: c.helperKeyHash, autoApply: c.autoApply, easyApplySearches: c.easyApplySearches,
+      applyPace: c.applyPace, discoveryRules: c.discoveryRules ?? s.discoveryRules };
+    const { error } = await supabase().from("profiles").update({ settings: merged, resumes: prof.resumes, preferences: prof.preferences }).eq("user_id", prof.user_id);
     setMsg(error ? `Not saved: ${error.message}` : "Saved. The next scan uses these settings.");
     if (!error) setDirty(false);
   };
@@ -143,7 +147,8 @@ export default function Settings() {
   return (
     <>
       <h1>Settings</h1>
-      <p className="muted">The rules for how we search: roles, places, sources, scan hours, your resumes and the companies we watch. Changes apply from the next scan. Looking for the jobs themselves? They're on the <a href="/jobs">Jobs</a> page.</p>
+      <p className="muted">One page for everything that controls discovery: roles, places, filters, sources, scoring, budget, resumes, your network and the companies we watch. Applies to every source. Gmail and application tools are on <a href="/applications">Applications &amp; Inbox</a>; search rules are on <a href="/sources">Discovery Rules</a>.</p>
+      <RunScan />
       {msg && <div className="card">{msg}</div>}
 
       <h2>Roles</h2>
@@ -195,39 +200,25 @@ export default function Settings() {
         <p className="muted small">Scans run {windowLabel(s)}. The last scan of the day starts in the 9 PM hour.</p>
         <label>Run the LinkedIn and Indeed searches (your discovery rules) every (hours)</label>
         <select value={s.linkedinJobsEveryHours} onChange={(e) => up({ linkedinJobsEveryHours: Number(e.target.value) })}>{[6, 12, 24, 48].map((h) => <option key={h} value={h}>{h}</option>)}</select>
-        <p className="muted small">
-          Searches every job title in Dallas-Fort Worth (50 miles), your other places, and remote US. Apify charges per job returned (about $0.001 to $0.002 each),
-          so it runs less often than the free company job boards. Each run looks back a few hours more than this gap, so nothing is missed between runs.
-        </p>
-        <p className="small">Titles, places and the time window for LinkedIn Easy Apply are on the <a href="/easy-apply">Easy Apply</a> page.</p>
-        <label className="row"><input type="checkbox" checked={!!s.linkedinEasyApplyOnly} onChange={(e) => up({ linkedinEasyApplyOnly: e.target.checked })} /> LinkedIn search: Easy Apply jobs only</label>
-        <label>LinkedIn search: jobs posted within the last</label>
-        <select value={s.linkedinPostedWithinHours ?? 0} onChange={(e) => up({ linkedinPostedWithinHours: Number(e.target.value) })}>
-          {[[0, "time since the last run (+4 hours)"], [6, "6 hours"], [12, "12 hours"], [24, "24 hours"], [48, "2 days"], [72, "3 days"], [168, "week"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
-        <label>Most LinkedIn job results per run</label>
-        <input type="number" value={s.linkedinJobsMaxResults ?? 150} onChange={(e) => up({ linkedinJobsMaxResults: Number(e.target.value) })} />
+        <p className="muted small">What LinkedIn and Indeed search for is set by your <a href="/sources">discovery rules</a>. Each run asks only for jobs posted since the last run.</p>
         <label>Apify budget per month, US dollars (0 turns Apify off)</label>
         <input type="number" value={s.apifyMonthlyBudgetUsd ?? 10} onChange={(e) => up({ apifyMonthlyBudgetUsd: Number(e.target.value) })} />
         <p className="muted small">
-          The LinkedIn job search runs first and gets the budget first. 150 results a day is about $0.30, or about $9 a month.
-          Company websites and LinkedIn posts cost more, so they are off by default; they run only while budget is left.
-          Once the month&apos;s budget is spent, Apify runs stop until the 1st, and the free job boards and job-alert emails keep working.
+          Apify runs LinkedIn (about $0.002 a job), Indeed (about $0.0001 a job) and LinkedIn hiring posts. Discovery rules run first.
+          Once the month&apos;s budget is spent, Apify stops until the 1st; company job boards, careers pages and job-alert emails keep working.
         </p>
         <label>LinkedIn post searches (public posts from anyone, plus your connections when Connections.csv is uploaded)</label>
         <ListEditor items={s.linkedinPostQueries} placeholder='Add a search, e.g. hiring "AI platform"' onChange={(linkedinPostQueries) => up({ linkedinPostQueries })} />
       </div>
 
-      <h2>Scoring, approval and limits</h2>
+      <h2>Scoring and budget</h2>
       <div className="card">
         <label>Hide jobs scoring below (0 to 100)</label>
         <input type="number" value={s.scoreThreshold} onChange={(e) => up({ scoreThreshold: Number(e.target.value) })} />
         <label>Auto-approve jobs scoring at or above (blank = always ask me)</label>
         <input type="number" value={s.autoApproveThreshold ?? ""} onChange={(e) => up({ autoApproveThreshold: e.target.value ? Number(e.target.value) : null })} />
-        <label>Most jobs Claude scores per scan (the rest wait for the next scan, so a higher number costs more per scan)</label>
+        <label>Most jobs Claude scores per scan (only new jobs that pass your filters are scored, at well under a cent each)</label>
         <input type="number" value={s.maxScoresPerScan} onChange={(e) => up({ maxScoresPerScan: Number(e.target.value) })} />
-        <label>Most applications per day</label>
-        <input type="number" value={s.dailyApplyCap} onChange={(e) => up({ dailyApplyCap: Number(e.target.value) })} />
         <label>Monthly budget for scraping and Claude, US dollars</label>
         <input type="number" value={s.monthlyBudgetUsd} onChange={(e) => up({ monthlyBudgetUsd: Number(e.target.value) })} />
       </div>
@@ -263,57 +254,9 @@ export default function Settings() {
         <input type="file" accept=".csv" multiple onChange={(e) => e.target.files?.length && uploadLinkedin([...e.target.files])} />
       </div>
 
-      <h2>Applying on LinkedIn (apply helper)</h2>
-      <div className="card small">
-        <p>The apply helper is a small Chrome extension. On an Easy Apply form it fills every field from these saved answers and your resume, highlights what it could not answer, and stops before Submit.
-          <a href="/helper"> Install it and see how it works.</a></p>
-        <div className="grid2">
-          {ANSWER_FIELDS.map((f) => (
-            <div key={f.key}>
-              <label>{f.label}</label>
-              <input value={s.applicationAnswers?.[f.key] ?? ""} placeholder={f.hint ?? ""}
-                onChange={(e) => up({ applicationAnswers: { ...(s.applicationAnswers ?? {}), [f.key]: e.target.value } })} />
-            </div>
-          ))}
-        </div>
-        <p className="muted">Leave a voluntary question blank and the helper leaves it for you. Press Save settings at the bottom after editing.</p>
-        <label>Helper key</label>
-        <div className="row">
-          <button onClick={async () => {
-            if (s.helperKeyHash && !confirm("Make a new key? The helper stops working until you paste the new key into it.")) return;
-            try {
-              const r = await api<{ key: string; hash: string }>("/api/helper/key", {});
-              setS({ ...s, helperKeyHash: r.hash });
-              setHelperKey(r.key);
-            } catch (e) { setMsg(`Key not made: ${(e as Error).message}`); }
-          }}>{s.helperKeyHash ? "Make a new helper key" : "Make a helper key"}</button>
-          {helperKey && <input readOnly value={helperKey} onFocus={(e) => e.target.select()} style={{ flex: 1 }} />}
-        </div>
-        {helperKey && <p className="muted">Copy this into the helper&apos;s options now. It is shown only once.</p>}
-      </div>
-
-      <h2>Gmail connector</h2>
-      <div className="card small">
-        <p>Install the connector in the Gmail account where your job mail arrives. It only sends job mail to the app (job alerts, applicant tracking systems,
-          and emails about an application or interview); the rest of your inbox stays in Gmail.</p>
-        <ol>
-          <li>Signed in to that Gmail account, open <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com, New project</a>.</li>
-          <li>Delete what&apos;s there, press <b>Copy connector script</b> below, and paste. Your app address and secret are already filled in.</li>
-          <li>Save, choose <b>install</b> in the function menu, press <b>Run</b>, and approve Google&apos;s prompt. (Optional: run <b>preview</b> first to list which emails it would send.)</li>
-        </ol>
-        <button onClick={async () => {
-          const src = await (await fetch("/gmail-connector.gs")).text();
-          await navigator.clipboard.writeText(src.replace("https://YOUR-APP.vercel.app/api/inbound-email", `${location.origin}/api/inbound-email`).replace("PASTE-FROM-PORTAL", prof.inbound_secret));
-          setMsg("Connector script copied. Paste it into the new Apps Script project.");
-        }}>Copy connector script</button>
-        <p className="muted">Moving to a different Gmail account? Remove the old project from script.google.com (or its trigger) so mail isn&apos;t read twice. The values it uses:</p>
-        <label>APP_URL</label><input readOnly value={`${typeof location !== "undefined" ? location.origin : ""}/api/inbound-email`} />
-        <label>SECRET (keep private)</label><input readOnly value={prof.inbound_secret} />
-      </div>
-
       <h2>Companies we watch ({list.length})</h2>
       <p className="muted small">
-        These are the companies whose career pages each scan checks for openings, on top of LinkedIn and job boards. The jobs found are on the <a href="/jobs">Jobs</a> page.
+        Every scan reads each company's job board, or its careers page when it has no board. The list grows by itself from your LinkedIn connections and the companies you follow (marked "from your network"). No cap.
         Changes here save right away: edit a name or address in place, untick to pause a company, or remove it.
         {list.some((c) => isErr(c.last_error)) && <> <span className="err">{list.filter((c) => isErr(c.last_error)).length} had an error on the last scan</span>, shown in red below.</>}
       </p>
@@ -347,7 +290,8 @@ export default function Settings() {
               </select>
               <input defaultValue={c.slug} onBlur={(e) => e.target.value.trim() && e.target.value !== c.slug && updateCompany(c.id, { slug: e.target.value.trim() })} />
             </div>{isErr(c.last_error) ? <div className="small" style={{ color: "var(--bad, #c0392b)" }} title={c.last_error!}>Last scan failed: {String(c.last_error).slice(0, 80)}</div>
-              : c.last_error ? <div className="small muted">{c.last_error}. Read only when Apify budget is left.</div> : null}</td>
+              : c.last_error ? <div className="small muted">{c.last_error}. Its careers page is read instead.</div> : null}
+              {c.origin && c.origin !== "seed" && <div className="small muted">from your network ({c.origin === "connections" ? "connections work here" : "you follow it"})</div>}</td>
             <td className="small" style={{ minWidth: 190 }}><CheckCell check={checks[c.id]} company={c.name} onCheck={() => checkOne(c.id).then(() => wl.reload())} /></td>
             <td><button onClick={async () => { await supabase().from("watchlist").delete().eq("id", c.id); wl.reload(); }}>Remove</button></td>
           </tr>))}</tbody></table>
@@ -364,10 +308,10 @@ function CheckCell({ check, company, onCheck }: { check: Check | "checking" | un
   if (check === "checking") return <span className="muted">Checking…</span>;
   if (!check) return <button className="link-inline" onClick={onCheck}>Check</button>;
   if (!check.ok) return <><span className="err">✗ {check.error ?? "Not working"}</span><br /><button className="link-inline" onClick={onCheck}>Check again</button></>;
-  if (check.ats === "other") return <span className="muted" title={check.note}>Website: read through Apify (no direct board found)</span>;
+  if (check.ats === "other") return <span className="muted" title={check.note}>No job board feed found: its careers page is read instead</span>;
   return (
     <span title={check.examples?.join("\n")}>
-      <span className="ok">✓ {check.openings} openings</span>, <a href={`/jobs?company=${encodeURIComponent(company)}&tab=all`}>{check.relevant} fit your roles</a>
+      <span className="ok">✓ {check.openings} openings</span>, <a href={`/?company=${encodeURIComponent(company)}&tab=all`}>{check.relevant} fit your roles</a>
       {check.switchedFrom && <div className="muted">Switched from website to its {check.ats} board</div>}
     </span>
   );
