@@ -37,7 +37,7 @@ function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
 async function printTopJobs(db: ReturnType<typeof serviceClient>, userId: string) {
   const since = new Date(Date.now() - 24 * 36e5).toISOString();
   const { data } = await db.from("jobs").select("title, company, location, source, score, track, posted_at")
-    .eq("user_id", userId).gte("first_seen_at", since).not("score", "is", null).order("score", { ascending: false }).limit(30);
+    .eq("user_id", userId).gte("first_seen_at", since).not("score", "is", null).neq("status", "filtered").order("score", { ascending: false }).limit(30);
   const rows = data ?? [];
   const fde = rows.filter((j) => /forward.deployed|\bFDE\b/i.test(j.title)).length;
   console.log(`\ntop ${rows.length} scored jobs first seen in the last 24h (${fde} forward deployed):`);
