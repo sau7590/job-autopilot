@@ -11,12 +11,12 @@ import { ruleLabel, scoreClass, sourceLabel, TRACK_LABEL } from "@/lib/labels";
 import type { SearchSettings } from "@/lib/types";
 
 type Run = { started_at: string; fetched: number; after_dedupe: number; new_jobs: number; passed_rules: number; passed_all: number | null; scored: number; auto_approved: number };
-type JobLite = { id: string; title: string; company: string; score: number; track: string | null; status: string; first_seen_at: string; posted_at: string | null; remote: boolean; location: string; source: string; rule_id: string | null };
+type JobLite = { id: string; title: string; company: string; score: number; track: string | null; status: string; first_seen_at: string; posted_at: string | null; remote: boolean; location: string; source: string; rule_id: string | null; referral_names: string[] | null };
 type App = { stage: string; applied_at: string; confirmed_at: string | null; follow_up_on: string | null };
 
 export default function Home() {
   const runs = useData(() => supabase().from("scan_runs").select("*").order("started_at", { ascending: false }).limit(8));
-  const jobs = useData(() => supabase().from("jobs").select("id,title,company,score,track,status,first_seen_at,posted_at,remote,location,source,rule_id").in("status", ["new", "approved", "applied", "snoozed", "skipped"]).order("score", { ascending: false, nullsFirst: false }).limit(1000));
+  const jobs = useData(() => supabase().from("jobs").select("id,title,company,score,track,status,first_seen_at,posted_at,remote,location,source,rule_id,referral_names").in("status", ["new", "approved", "applied", "snoozed", "skipped"]).order("score", { ascending: false, nullsFirst: false }).limit(1000));
   const apps = useData(() => supabase().from("applications").select("stage, applied_at, confirmed_at, follow_up_on"));
   const [settings, setSettings] = useState<SearchSettings>(DEFAULT_SETTINGS);
   useEffect(() => { supabase().from("profiles").select("settings").single().then(({ data }) => data && setSettings({ ...DEFAULT_SETTINGS, ...(data.settings ?? {}) })); }, []);
@@ -74,7 +74,7 @@ export default function Home() {
             <tr key={x.id}>
               <td><span className={`pill ${scoreClass(x.score)}`}>{x.score}</span> <span className="small muted">{TRACK_LABEL[x.track ?? ""] ?? ""}</span></td>
               <td><Link href={`/jobs#${encodeURIComponent(x.id)}`}>{x.title}</Link></td>
-              <td>{x.company}</td>
+              <td>{x.company}{x.referral_names?.length ? <div className="small ok">Referral available ({x.referral_names.length})</div> : null}</td>
               <td className="small">{x.remote ? "Remote" : x.location || "Not stated"}</td>
               <td className="small">{sourceLabel(x.source)}<div className="muted">{ruleLabel(x.rule_id)}</div></td>
               <td className="small" title={x.posted_at ?? ""}>{x.posted_at ? <>{ago(x.posted_at)}<div className="muted">{new Date(x.posted_at).toLocaleDateString()}</div></> : <span className="muted">not stated</span>}</td>

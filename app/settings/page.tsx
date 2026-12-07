@@ -5,7 +5,7 @@ import { api, apiGet, apiUpload, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { ListEditor } from "@/ui/ListEditor";
 import { DEFAULT_SETTINGS, DEFAULT_WATCHLIST } from "@/config/defaults";
-import { parseConnectionsCsv } from "@/agents/referrals";
+import { normCompany, parseCompanyFollows, parseConnectionsCsv } from "@/agents/referrals";
 import { ANSWER_FIELDS } from "@/lib/answerFields";
 import type { SearchSettings, SourceName } from "@/lib/types";
 
@@ -18,7 +18,7 @@ const isErr = (e?: string | null) => !!e && !e.startsWith("No free job board fou
 type WL = { id: number; name: string; ats: string; slug: string; enabled: boolean; tracks: string[]; last_error?: string | null };
 const SOURCE_LABELS: Record<SourceName, string> = {
   greenhouse: "Greenhouse career pages (free feed)", lever: "Lever career pages (free feed)", ashby: "Ashby career pages (free feed)",
-  career_pages: "Workday and other career sites (Apify)", linkedin_jobs: "LinkedIn job search, no login (Apify)",
+  career_pages: "Company careers pages with no job board feed (free; Claude reads at most 15 changed pages a scan)", linkedin_jobs: "LinkedIn job search, no login (Apify)",
   linkedin_posts: "Public LinkedIn hiring posts, no login (Apify)", indeed: "Indeed job search, runs your discovery rules (Apify, about $0.10 per 1,000 jobs)",
   workday: "Workday career sites (free feed)", smartrecruiters: "SmartRecruiters career sites (free feed)",
 };
@@ -118,12 +118,25 @@ export default function Settings() {
     if (error) setMsg(`Not saved: ${error.message}`);
     wl.reload();
   };
-  const uploadConnections = async (file: File) => {
-    const conns = parseConnectionsCsv(await file.text());
+  const uploadLinkedin = async (files: File[]) => {
+    for (const f of files) {
+      const text = await f.text();
+      if (/^Organization,/m.test(text)) await uploadFollows(text);
+      else await uploadConnections(text);
+    }
+  };
+  const uploadFollows = async (text: string) => {
+    const names = parseCompanyFollows(text);
+    const rows = [...new Map(names.map((n) => [normCompany(n), n])).entries()].filter(([k]) => k).map(([norm, name]) => ({ user_id: prof.user_id, norm, name, follows: true }));
+    for (let i = 0; i < rows.length; i += 500) await supabase().from("company_candidates").upsert(rows.slice(i, i + 500), { onConflict: "user_id,norm" });
+    setMsg(`Loaded ${rows.length} companies you follow. The next scans add the relevant ones to the companies we watch.`);
+  };
+  const uploadConnections = async (text: string) => {
+    const conns = parseConnectionsCsv(text);
     await supabase().from("connections").delete().eq("user_id", prof.user_id);
     for (let i = 0; i < conns.length; i += 500)
-      await supabase().from("connections").insert(conns.slice(i, i + 500).map((c) => ({ user_id: prof.user_id, first_name: c.firstName, last_name: c.lastName, url: c.url, company: c.company, position: c.position })));
-    setMsg(`Loaded ${conns.length} connections for referral matching.`);
+      await supabase().from("connections").insert(conns.slice(i, i + 500).map((c) => ({ user_id: prof.user_id, first_name: c.firstName, last_name: c.lastName, url: c.url, company: c.company, position: c.position, connected_on: c.connectedOn ?? null })));
+    setMsg(`Loaded ${conns.length} connections. Jobs at their companies show "Referral available", and the next scans add their relevant employers to the companies we watch.`);
   };
   const list = (wl.data as WL[] | null) ?? [];
 
@@ -246,8 +259,8 @@ export default function Settings() {
 
       <h2>LinkedIn connections (for referrals)</h2>
       <div className="card">
-        <p className="small muted">On LinkedIn: Settings, Data privacy, Get a copy of your data, Connections. Upload the Connections.csv file here. No LinkedIn login is shared.</p>
-        <input type="file" accept=".csv" onChange={(e) => e.target.files?.[0] && uploadConnections(e.target.files[0])} />
+        <p className="small muted">From your LinkedIn data export (Settings, Data privacy, Get a copy of your data), choose <b>Connections.csv</b> and <b>Company Follows.csv</b> together. No LinkedIn login is shared.</p>
+        <input type="file" accept=".csv" multiple onChange={(e) => e.target.files?.length && uploadLinkedin([...e.target.files])} />
       </div>
 
       <h2>Applying on LinkedIn (apply helper)</h2>

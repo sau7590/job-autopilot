@@ -6,6 +6,7 @@ import { ago } from "@/ui/Shell";
 import type { Tailored } from "@/agents/tailor";
 import { STATUS_LABEL as EASY_LABEL, easyApplyStatus } from "@/lib/easyApply";
 import { scoreClass, TRACK_LABEL } from "@/lib/labels";
+import { ReferralBox } from "@/ui/Referral";
 
 type J = {
   id: string; title: string; company: string; location: string | null; remote: boolean | null; url: string; apply_url: string | null; source: string;
@@ -257,7 +258,7 @@ export default function Jobs() {
                     <strong>{j.title}</strong>
                     <div className="small muted">
                       {TRACK_LABEL[j.track ?? ""] ?? ""}{pay(j) ? ` · ${pay(j)}` : ""}{easyLabel(j)}
-                      {j.referral_names?.length ? " · referral possible" : ""}{j.tailored ? " · tailored" : ""}
+                      {j.referral_names?.length ? <> · <span className="ok">Referral available</span></> : ""}{j.tailored ? " · tailored" : ""}
                     </div>
                     {j.status === "filtered" && <div className="small err">Filtered out: {j.filter_reason}</div>}
                     {j.status === "pending" && <div className="small badge-wait">Awaiting score</div>}
@@ -316,9 +317,9 @@ function Detail({ j, busy, onScore, onApprove, onApplied, onDownload, onMove, on
           <div><span className="ok">Matches:</span> {j.matched_skills?.join(", ") || "none listed"}</div>
           <div><span className="muted">Gaps:</span> {j.missing_skills?.join(", ") || "none"}</div>
           {j.work_auth_flag && <div className="err">Check work authorization or sponsorship terms before applying.</div>}
-          {j.referral_names?.length ? <div><strong>Ask for a referral:</strong> {j.referral_names.join("; ")}</div> : null}
           <div className="muted">Found {ago(j.first_seen_at)} via {SOURCE_LABEL[j.source] ?? j.source}. Uses your {TRACK_LABEL[j.track ?? ""] ?? "default"} resume.</div>
         </div>
+        <ReferralBox jobId={j.id} names={j.referral_names ?? []} />
         {(j.status === "filtered" || j.status === "pending") && (
           <div className="card hint small" style={{ marginTop: 10 }}>
             {j.status === "filtered" ? <>Filtered out because: <strong>{j.filter_reason}</strong>. If that's wrong, score it now.</> : <>Not scored yet. It will be scored in an upcoming scan, or now.</>}

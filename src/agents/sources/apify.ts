@@ -219,7 +219,7 @@ export function linkedinPostsInput(settings: SearchSettings, authorUrls: string[
   const custom = (settings.linkedinPostQueries ?? []).map((q) => q.trim()).filter(Boolean);
   const roles = [...new Set(settings.tracks.flatMap((t) => t.titles))].slice(0, 8);
   return {
-    searchQueries: authorUrls.length ? ["hiring"] : custom.length ? custom : roles.map((r) => `hiring "${r}"`),
+    searchQueries: authorUrls.length ? ["hiring", "looking for", "join my team", "forward deployed", "AI manager"] : custom.length ? custom : roles.map((r) => `hiring "${r}"`),
     postedLimit: "24h",
     sortBy: "date",
     maxPosts: authorUrls.length ? 100 : 200,

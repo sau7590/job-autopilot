@@ -96,7 +96,7 @@ export const DEFAULT_SETTINGS: SearchSettings = {
     greenhouse: true,
     lever: true,
     ashby: true,
-    career_pages: false,
+    career_pages: true,
     linkedin_jobs: true,
     linkedin_posts: false,
     indeed: true,
