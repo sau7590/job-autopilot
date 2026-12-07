@@ -292,9 +292,11 @@ export default function EasyApply() {
           <span>a day, from</span><select value={auto.startHour} onChange={(e) => editAuto({ startHour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select>
           <span>to</span><select value={auto.endHour} onChange={(e) => editAuto({ endHour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select>
           <span>· Jobs: approved ones, plus unapproved ones scoring at least</span>
-          <input type="number" style={{ width: 60 }} value={auto.minScore} onChange={(e) => editAuto({ minScore: Number(e.target.value) })} /><span>(0 = approved only)</span>
-          <button className="primary" disabled={!autoDirty} onClick={() => saveAuto(auto, "Auto-apply settings saved.")}>Save</button>
+          <input type="number" style={{ width: 60 }} value={auto.minScore} onChange={(e) => editAuto({ minScore: Number(e.target.value) })} /><span>(0 = approved only)</span><span className="muted">The daily cap under Hourly pace doesn&apos;t limit auto-apply; this range does.</span>
+          <button className="primary" disabled={!autoDirty || auto.startHour === auto.endHour} onClick={() => saveAuto(auto, "Auto-apply settings saved.")}>Save</button>
         </div>
+        {auto.startHour === auto.endHour && <p className="err small">Start and end are the same hour, so there are no hours to apply in. Pick an end hour after the start (for example 8 AM to 10 PM).</p>}
+        {auto.minScore === 0 && autoStatus.data && autoStatus.data.queued === 0 && <p className="small err">No jobs are waiting: auto-apply only takes jobs you approved, and none are approved yet. Approve jobs below, or set a minimum score (for example 70) so well-scored jobs qualify on their own.</p>}
         <ul className="small muted">
           <li>Runs in your own Chrome through the apply helper (version 1.5), only while Chrome is open. It never uses your password and nothing runs on a server.</li>
           <li>Each day gets its own number between your limits. The gaps between applications are random, spread over the hours left in the day.</li>
