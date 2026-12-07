@@ -4,4 +4,5 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 const zip = new JSZip();
 for (const f of readdirSync("extension")) zip.file(`apply-helper/${f}`, readFileSync(`extension/${f}`));
 writeFileSync("public/apply-helper.zip", await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", date: new Date("2026-01-01") }));
-console.log("wrote public/apply-helper.zip");
+writeFileSync("public/gmail-connector.gs", readFileSync("scripts/gmail-connector.gs"));
+console.log("wrote public/apply-helper.zip and public/gmail-connector.gs");

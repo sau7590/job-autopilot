@@ -279,7 +279,19 @@ export default function Settings() {
 
       <h2>Gmail connector</h2>
       <div className="card small">
-        <p>Install the connector script in your job Gmail account, following the steps at the top of <code>scripts/gmail-connector.gs</code>. Paste these two values into it:</p>
+        <p>Install the connector in the Gmail account where your job mail arrives. It only sends job mail to the app (job alerts, applicant tracking systems,
+          and emails about an application or interview); the rest of your inbox stays in Gmail.</p>
+        <ol>
+          <li>Signed in to that Gmail account, open <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com, New project</a>.</li>
+          <li>Delete what&apos;s there, press <b>Copy connector script</b> below, and paste. Your app address and secret are already filled in.</li>
+          <li>Save, choose <b>install</b> in the function menu, press <b>Run</b>, and approve Google&apos;s prompt. (Optional: run <b>preview</b> first to list which emails it would send.)</li>
+        </ol>
+        <button onClick={async () => {
+          const src = await (await fetch("/gmail-connector.gs")).text();
+          await navigator.clipboard.writeText(src.replace("https://YOUR-APP.vercel.app/api/inbound-email", `${location.origin}/api/inbound-email`).replace("PASTE-FROM-PORTAL", prof.inbound_secret));
+          setMsg("Connector script copied. Paste it into the new Apps Script project.");
+        }}>Copy connector script</button>
+        <p className="muted">Moving to a different Gmail account? Remove the old project from script.google.com (or its trigger) so mail isn&apos;t read twice. The values it uses:</p>
         <label>APP_URL</label><input readOnly value={`${typeof location !== "undefined" ? location.origin : ""}/api/inbound-email`} />
         <label>SECRET (keep private)</label><input readOnly value={prof.inbound_secret} />
       </div>
