@@ -7,16 +7,16 @@ import { Stat, ago } from "@/ui/Shell";
 import { DEFAULT_SETTINGS } from "@/config/defaults";
 import { windowLabel } from "@/lib/schedule";
 import { RunScan } from "@/ui/RunScan";
-import { ruleLabel, sourceLabel } from "@/lib/labels";
+import { ruleLabel, scoreClass, sourceLabel, TRACK_LABEL } from "@/lib/labels";
 import type { SearchSettings } from "@/lib/types";
 
 type Run = { started_at: string; fetched: number; after_dedupe: number; new_jobs: number; passed_rules: number; passed_all: number | null; scored: number; auto_approved: number };
-type JobLite = { id: string; title: string; company: string; score: number; grade: string; status: string; first_seen_at: string; posted_at: string | null; remote: boolean; location: string; source: string; rule_id: string | null };
+type JobLite = { id: string; title: string; company: string; score: number; track: string | null; status: string; first_seen_at: string; posted_at: string | null; remote: boolean; location: string; source: string; rule_id: string | null };
 type App = { stage: string; applied_at: string; confirmed_at: string | null; follow_up_on: string | null };
 
 export default function Home() {
   const runs = useData(() => supabase().from("scan_runs").select("*").order("started_at", { ascending: false }).limit(8));
-  const jobs = useData(() => supabase().from("jobs").select("id,title,company,score,grade,status,first_seen_at,posted_at,remote,location,source,rule_id").in("status", ["new", "approved", "applied", "snoozed", "skipped"]).order("score", { ascending: false, nullsFirst: false }).limit(1000));
+  const jobs = useData(() => supabase().from("jobs").select("id,title,company,score,track,status,first_seen_at,posted_at,remote,location,source,rule_id").in("status", ["new", "approved", "applied", "snoozed", "skipped"]).order("score", { ascending: false, nullsFirst: false }).limit(1000));
   const apps = useData(() => supabase().from("applications").select("stage, applied_at, confirmed_at, follow_up_on"));
   const [settings, setSettings] = useState<SearchSettings>(DEFAULT_SETTINGS);
   useEffect(() => { supabase().from("profiles").select("settings").single().then(({ data }) => data && setSettings({ ...DEFAULT_SETTINGS, ...(data.settings ?? {}) })); }, []);
@@ -25,7 +25,7 @@ export default function Home() {
   const j = (jobs.data as JobLite[] | null) ?? [];
   const a = (apps.data as App[] | null) ?? [];
   const toReview = j.filter((x) => x.status === "new");
-  const strong = toReview.filter((x) => x.grade === "A" || x.grade === "B");
+  const strong = toReview.filter((x) => x.score >= 70);
   const approved = j.filter((x) => x.status === "approved");
   const todayStr = new Date().toISOString().slice(0, 10);
   const due = a.filter((x) => x.stage === "applied" && x.follow_up_on && x.follow_up_on <= todayStr);
@@ -51,7 +51,7 @@ export default function Home() {
 
       <RunScan />
       <div className="grid" style={{ marginTop: 12 }}>
-        <Link href="/jobs?tab=new" className="stat-link"><Stat label="Jobs to review" value={toReview.length} hint={`${strong.length} graded A or B`} /></Link>
+        <Link href="/jobs?tab=new" className="stat-link"><Stat label="Jobs to review" value={toReview.length} hint={`${strong.length} scored 70 or more`} /></Link>
         <Link href="/jobs?tab=approved" className="stat-link"><Stat label="Approved, not applied yet" value={approved.length} hint="Tailored resumes ready" /></Link>
         <Link href="/applications" className="stat-link"><Stat label="Applied" value={a.length} hint={`${a.filter((x) => x.confirmed_at).length} confirmed by email`} /></Link>
         <Link href="/applications" className="stat-link"><Stat label="Responses" value={responded} hint={a.length ? `${Math.round((100 * responded) / a.length)}% response rate` : undefined} /></Link>
@@ -72,7 +72,7 @@ export default function Home() {
           {toReview.length === 0 && <tr><td colSpan={7} className="muted">Nothing waiting. New jobs appear after each scan.</td></tr>}
           {toReview.slice(0, 10).map((x) => (
             <tr key={x.id}>
-              <td><span className={`pill grade-${x.grade}`}>{x.grade} {x.score}</span></td>
+              <td><span className={`pill ${scoreClass(x.score)}`}>{x.score}</span> <span className="small muted">{TRACK_LABEL[x.track ?? ""] ?? ""}</span></td>
               <td><Link href={`/jobs#${encodeURIComponent(x.id)}`}>{x.title}</Link></td>
               <td>{x.company}</td>
               <td className="small">{x.remote ? "Remote" : x.location || "Not stated"}</td>

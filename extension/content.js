@@ -22,7 +22,7 @@
       <button class="min" id="jah-min" title="Minimize">–</button>
       <h4>Job Autopilot Apply Helper</h4>
       ${!state.jobId ? `<div class="muted">Open a job to start.</div>` :
-        job ? `<div><b>${esc(job.title)}</b> at ${esc(job.company)}</div><div class="muted">Score ${esc(job.score ?? "–")} ${esc(job.grade ?? "")} · ${esc(job.status)}${job.tailored ? " · tailored resume ready" : ""}</div>`
+        job ? `<div><b>${esc(job.title)}</b> at ${esc(job.company)}</div><div class="muted">Score ${esc(job.score ?? "–")} · ${esc(job.status)}${job.tailored ? " · tailored resume ready" : ""}</div>`
             : `<div class="muted">This job isn't in your Jobs list yet. The helper can still fill it from your saved answers and resume.</div>`}
       ${state.kind === "easy" ? `<div class="ok">Easy Apply job: click Easy Apply and the helper fills each page.</div>` : state.kind === "applied" ? `<div class="ok">You already applied to this job; it's marked applied in Job Autopilot.</div>` : state.kind === "external" ? `<div class="warn">Not Easy Apply: this job applies on the company's own site, so the helper can't fill it. The app now knows; press Next approved job.</div>` : ""}
       ${state.pace ? `<div class="muted">${esc(state.pace.message)}</div>` : ""}

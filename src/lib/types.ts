@@ -115,11 +115,16 @@ export interface SearchSettings {
 
 export interface ScoreResult {
   jobId: string;
-  score: number; // 0-100
-  grade: "A" | "B" | "C" | "D" | "F";
+  /** 0-100: the better of the two track scores. */
+  score: number;
+  /** 0-100 against the FDE / Applied AI resume, and against the AI Manager resume. */
+  fdeScore: number;
+  managerScore: number;
+  /** The track whose score is higher. */
   track: TrackId;
-  reasons: string[];
+  /** What matches. */
   matchedSkills: string[];
+  /** What's missing (gaps). */
   missingSkills: string[];
   seniorityFit: "under" | "match" | "over";
   workAuthFlag: boolean;

@@ -50,7 +50,7 @@ describe("discovery rules", () => {
     const r = await runScan({
       settings: { ...DEFAULT_SETTINGS, discoveryRules: [rule, { ...rule, id: "off", n: 2, enabled: false }] },
       watchlist: [], connections: [], seenIds: new Set<string>(), apifyToken: "t", fetcher, now: new Date("2026-12-07T00:00:00Z"),
-      scorer: { score: async (job) => ({ jobId: job.id, score: 80, grade: "B", track: "fde", reasons: [], matchedSkills: [], missingSkills: [], seniorityFit: "match", workAuthFlag: false, summary: "" }) },
+      scorer: { score: async (job) => ({ jobId: job.id, score: 80, fdeScore: 80, managerScore: 50, track: "fde", matchedSkills: [], missingSkills: [], seniorityFit: "match", workAuthFlag: false, summary: "" }) },
     });
     expect(r.logs.map((l) => [l.source, l.target, l.count])).toEqual([
       ["linkedin_jobs", "Rule #1: Forward Deployed Engineer · Remote, United States", 1],

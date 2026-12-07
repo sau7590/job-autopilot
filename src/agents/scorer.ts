@@ -5,23 +5,17 @@ import type { Job, ScoreResult, Track } from "@/lib/types";
 import { fallbackParams, makeClaude } from "@/lib/claude";
 
 export const ScoreSchema = z.object({
-  score: z.number().describe("0 to 100"),
-  track: z.enum(["fde", "ai_manager", "genai_architect"]),
-  reasons: z.array(z.string()).describe("Up to 4"),
-  matched_skills: z.array(z.string()).describe("Up to 10"),
-  missing_skills: z.array(z.string()).describe("Up to 8"),
+  fde_score: z.number().describe("0 to 100: fit against the Forward Deployed Engineer / Applied AI resume"),
+  ai_manager_score: z.number().describe("0 to 100: fit against the Senior/Lead AI Manager resume"),
+  matches: z.array(z.string()).describe("Up to 6 short, concrete things in the job that the candidate has"),
+  gaps: z.array(z.string()).describe("Up to 6 short, concrete things the job asks for that the candidate lacks; empty if none"),
   seniority_fit: z.enum(["under", "match", "over"]),
   work_auth_flag: z.boolean(),
-  summary: z.string(),
+  summary: z.string().describe("One sentence"),
 });
 
-export function gradeFor(score: number): ScoreResult["grade"] {
-  if (score >= 85) return "A";
-  if (score >= 70) return "B";
-  if (score >= 55) return "C";
-  if (score >= 40) return "D";
-  return "F";
-}
+/** The two resume tracks every job is scored against, with equal weight. */
+export const SCORE_TRACKS = ["fde", "ai_manager"] as const;
 
 export interface ScorerContext {
   resumes: Record<string, string>; // resumeKey -> plain text
@@ -51,12 +45,17 @@ ${ctx.preferences}
 
 ${resumes}
 ${feedback ? `\nThe candidate's past verdicts on scored jobs (learn their taste from these):\n${feedback}\n` : ""}
-Scoring rubric (0-100):
-- 85+: title, seniority, domain and must-have skills all match; candidate would be a top-10% applicant.
-- 70-84: strong fit with one gap.
+Score the job twice, 0 to 100, with equal care: once against the Forward Deployed Engineer / Applied AI Architect resume
+(fde_score) and once against the Senior/Lead AI Manager resume (ai_manager_score). Each score answers: how strong an
+applicant is the candidate for this job with that resume?
+- 85+: title, seniority, domain and must-have skills all match; a top-10% applicant.
+- 70-84: strong fit with one real gap.
 - 55-69: plausible stretch.
 - below 55: weak fit, wrong level, or wrong domain.
-Pick the track whose resume fits best. Set work_auth_flag when the posting restricts work authorization, needs a clearance, or says no sponsorship. Reasons and summary are short and concrete. Never invent facts about the candidate.`;
+matches: the specific skills, domains and experience in the posting that the candidate has (e.g. "multi-agent orchestration",
+"Python/FastAPI", "customer-facing AI deployment"). gaps: what the posting requires that the candidate lacks (e.g. "active
+TS/SCI clearance", "heavy Java/Scala"). Keep each item under 8 words. Set work_auth_flag when the posting restricts work
+authorization, needs a clearance, or says no sponsorship. Never invent facts about the candidate.`;
 }
 
 export function buildJobPrompt(job: Job): string {
@@ -98,31 +97,27 @@ export class Scorer {
     }
     this.usage.calls++;
     if (response.stop_reason === "refusal" || !response.parsed_output) return null;
-    const o = response.parsed_output;
-    // Constraints are enforced here, not in the schema, so a slightly long list never fails the parse.
-    const score = Math.max(0, Math.min(100, Math.round(o.score)));
-    return {
-      jobId: job.id,
-      score,
-      grade: gradeFor(score),
-      track: o.track,
-      reasons: o.reasons.slice(0, 4),
-      matchedSkills: o.matched_skills.slice(0, 10),
-      missingSkills: o.missing_skills.slice(0, 8),
-      seniorityFit: o.seniority_fit,
-      workAuthFlag: o.work_auth_flag,
-      summary: o.summary,
-    };
+    return toScore(job.id, response.parsed_output);
   }
 }
 
-/** Boosts applied after Claude's score: warm referral and freshness. */
-export function adjustedScore(base: number, opts: { hasReferral: boolean; postedAt?: string; now?: Date }): number {
-  let s = base;
-  if (opts.hasReferral) s += 5;
-  if (opts.postedAt) {
-    const hours = ((opts.now ?? new Date()).getTime() - new Date(opts.postedAt).getTime()) / 36e5;
-    if (hours <= 48) s += 3;
-  }
-  return Math.min(100, s);
+const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
+
+/** Claude's two track scores into one result: the job's score is the better track's score, and that track wins. */
+export function toScore(jobId: string, o: z.infer<typeof ScoreSchema>): ScoreResult {
+  // Constraints are enforced here, not in the schema, so a slightly long list never fails the parse.
+  const fdeScore = clamp(o.fde_score), managerScore = clamp(o.ai_manager_score);
+  const track = managerScore > fdeScore ? "ai_manager" : "fde";
+  return {
+    jobId,
+    score: Math.max(fdeScore, managerScore),
+    fdeScore,
+    managerScore,
+    track,
+    matchedSkills: o.matches.slice(0, 6),
+    missingSkills: o.gaps.slice(0, 6),
+    seniorityFit: o.seniority_fit,
+    workAuthFlag: o.work_auth_flag,
+    summary: o.summary,
+  };
 }
