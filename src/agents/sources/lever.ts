@@ -33,6 +33,7 @@ export async function fetchLever(company: WatchCompany, fetcher?: Fetcher): Prom
       applyUrl: p.applyUrl ?? p.hostedUrl,
       description: [p.descriptionPlain, p.additionalPlain].filter(Boolean).join("\n"),
       postedAt: p.createdAt ? new Date(p.createdAt).toISOString() : undefined,
+      employmentType: p.categories?.commitment,
       salaryMin: yearly ? p.salaryRange?.min : undefined,
       salaryMax: yearly ? p.salaryRange?.max : undefined,
       ats: "lever",

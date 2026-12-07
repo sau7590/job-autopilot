@@ -19,7 +19,7 @@ type WL = { id: number; name: string; ats: string; slug: string; enabled: boolea
 const SOURCE_LABELS: Record<SourceName, string> = {
   greenhouse: "Greenhouse career pages (free feed)", lever: "Lever career pages (free feed)", ashby: "Ashby career pages (free feed)",
   career_pages: "Workday and other career sites (Apify)", linkedin_jobs: "LinkedIn job search, no login (Apify)",
-  linkedin_posts: "Public LinkedIn hiring posts, no login (Apify)", indeed: "Indeed",
+  linkedin_posts: "Public LinkedIn hiring posts, no login (Apify)", indeed: "Indeed job search, runs your discovery rules (Apify, about $0.10 per 1,000 jobs)",
   workday: "Workday career sites (free feed)", smartrecruiters: "SmartRecruiters career sites (free feed)",
 };
 
@@ -158,7 +158,7 @@ export default function Settings() {
         <ListEditor items={s.locations} placeholder="Add a city or state, e.g. Austin" onChange={(locations) => up({ locations })} />
         <label>Salary floor, US dollars per year (blank for none)</label>
         <input type="number" value={s.salaryFloor ?? ""} onChange={(e) => up({ salaryFloor: e.target.value ? Number(e.target.value) : undefined })} />
-        <label>Ignore postings older than (days)</label>
+        <label>Drop postings older than (days, every source including company job boards)</label>
         <input type="number" value={s.maxPostingAgeDays} onChange={(e) => up({ maxPostingAgeDays: Number(e.target.value) })} />
       </div>
 
@@ -167,6 +167,7 @@ export default function Settings() {
         {(Object.keys(SOURCE_LABELS) as SourceName[]).map((k) => (
           <label key={k}><input type="checkbox" style={{ width: "auto" }} checked={s.sources[k]} onChange={(e) => up({ sources: { ...s.sources, [k]: e.target.checked } })} /> {SOURCE_LABELS[k]}</label>
         ))}
+        <label><input type="checkbox" style={{ width: "auto" }} checked={s.autoScan !== false} onChange={(e) => up({ autoScan: e.target.checked })} /> Scan automatically on a schedule (off = only when you press Run scan now)</label>
         <label>Scan every (hours)</label>
         <select value={s.cadenceHours} onChange={(e) => up({ cadenceHours: Number(e.target.value) })}>{[1, 2, 3, 6, 12, 24].map((h) => <option key={h} value={h}>{h}</option>)}</select>
         <label>Only scan between (your local hours)</label>
@@ -179,7 +180,7 @@ export default function Settings() {
           </select>
         </div>
         <p className="muted small">Scans run {windowLabel(s)}. The last scan of the day starts in the 9 PM hour.</p>
-        <label>Run the LinkedIn job search every (hours)</label>
+        <label>Run the LinkedIn and Indeed searches (your discovery rules) every (hours)</label>
         <select value={s.linkedinJobsEveryHours} onChange={(e) => up({ linkedinJobsEveryHours: Number(e.target.value) })}>{[6, 12, 24, 48].map((h) => <option key={h} value={h}>{h}</option>)}</select>
         <p className="muted small">
           Searches every job title in Dallas-Fort Worth (50 miles), your other places, and remote US. Apify charges per job returned (about $0.001 to $0.002 each),

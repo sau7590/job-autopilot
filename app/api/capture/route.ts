@@ -10,7 +10,7 @@ export async function POST(req: Request) {
     const userId = await requireUser(req);
     const payload = (await req.json()) as CapturePayload;
     const jobs = jobsFromCapture(payload).slice(0, 200);
-    const kept = await saveFoundJobs(serviceClient(), userId, jobs, "Saved from a search page you captured. Not scored yet.");
+    const kept = await saveFoundJobs(serviceClient(), userId, jobs, "Saved from a search page you captured. Not scored yet.", () => "capture");
     return Response.json({ found: jobs.length, kept, filtered: jobs.length - kept, titles: jobs.map((j) => `${j.title} | ${j.company} | ${j.location}`) });
   } catch (e) {
     if (e instanceof Response) return e;

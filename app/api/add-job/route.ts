@@ -40,7 +40,7 @@ export async function POST(req: Request) {
     const r = await new Scorer({ resumes: prof!.resumes, tracks: settings.tracks, preferences: prof?.preferences ?? "", feedbackExamples: [] }).score(job);
 
     const row = {
-      ...jobRow(userId, job), status: "new", status_at: new Date().toISOString(), ...(existing ? { filter_reason: null } : {}),
+      ...jobRow(userId, { ...job, ruleId: job.ruleId ?? "manual" }), status: "new", status_at: new Date().toISOString(), ...(existing ? { filter_reason: null } : {}),
       ...(r ? { score: r.score, grade: gradeFor(r.score), track: r.track, reasons: r.reasons, matched_skills: r.matchedSkills, missing_skills: r.missingSkills,
         seniority_fit: r.seniorityFit, work_auth_flag: r.workAuthFlag, summary: r.summary } : { summary: "Added by you. Scoring failed, so it has no grade yet." }),
     };

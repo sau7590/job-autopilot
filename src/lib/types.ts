@@ -13,6 +13,10 @@ export interface Job {
   applyUrl?: string;
   description: string;
   postedAt?: string; // ISO date
+  /** Full-time, Contract, Part-time... as the source states it, when it does. */
+  employmentType?: string;
+  /** Which discovery rule found it, e.g. "linkedin:Forward Deployed Engineer @ Remote" (shown in the portal). */
+  ruleId?: string;
   salaryMin?: number;
   salaryMax?: number;
   /** ATS behind the posting, used to pick the apply strategy. */
@@ -94,6 +98,10 @@ export interface SearchSettings {
   applicationAnswers: Record<string, string>;
   /** sha256 of the apply helper's key (the key itself is shown once and never stored). */
   helperKeyHash?: string;
+  /** Numbered searches run on LinkedIn and Indeed (see DiscoveryRule). */
+  discoveryRules?: DiscoveryRule[];
+  /** Scheduled scans on (true) or manual "Run scan now" only (false). */
+  autoScan?: boolean;
   /** Most LinkedIn job results one run may return (about $0.002 each). */
   linkedinJobsMaxResults: number;
   /** Apify spend cap per calendar month (USD). Apify runs stop for the month once reached; 0 turns Apify off. */
@@ -116,6 +124,27 @@ export interface ScoreResult {
   seniorityFit: "under" | "match" | "over";
   workAuthFlag: boolean;
   summary: string;
+}
+
+/**
+ * A numbered discovery rule: one search the scan runs on LinkedIn and/or Indeed. Every job it finds is tagged with
+ * the rule (Job.ruleId = "rule:<id>"), so the portal can show what each rule brings in.
+ */
+export interface DiscoveryRule {
+  id: string;
+  /** Shown as "Rule #n". */
+  n: number;
+  keywords: string;
+  /** "remote_us", "dfw" (Dallas-Fort Worth, 50 miles), or any place as LinkedIn and Indeed spell it. */
+  place: string;
+  /** Oldest posting the rule asks for, in days (1 to 14). Later runs only ask for what is new since the last run. */
+  postedWithinDays: number;
+  /** LinkedIn: only Easy Apply jobs (so every job it finds is known to be Easy Apply). */
+  easyApplyOnly: boolean;
+  sources: { linkedin: boolean; indeed: boolean };
+  /** Most LinkedIn results per run (about $0.002 each). Indeed is far cheaper (about $0.0001 each), so it takes 4 times this, up to 100. */
+  maxResults: number;
+  enabled: boolean;
 }
 
 /** One saved LinkedIn job search (a filter combination). */

@@ -7,7 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       force: { description: "Scan everyone now, ignoring cadence", type: boolean, default: false }
-concurrency: { group: scan, cancel-in-progress: false }
+      trigger: { description: "manual = started from the portal's Run scan now", type: string, default: "" }
+      user_id: { description: "Scan only this user (manual scans)", type: string, default: "" }
+      sources: { description: "Comma list of linkedin, indeed, ats, posts (manual scans; empty = all)", type: string, default: "" }
+concurrency: { group: "scan-${{ inputs.trigger || 'auto' }}", cancel-in-progress: false }
 jobs:
   scan:
     runs-on: ubuntu-latest
@@ -27,3 +30,6 @@ jobs:
           SCORER_MODEL: ${{ secrets.SCORER_MODEL }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           FORCE_SCAN: ${{ inputs.force && '1' || '' }}
+          SCAN_TRIGGER: ${{ inputs.trigger }}
+          SCAN_USER: ${{ inputs.user_id }}
+          SCAN_SOURCES: ${{ inputs.sources }}

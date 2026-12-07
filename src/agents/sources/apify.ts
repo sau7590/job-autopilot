@@ -1,4 +1,4 @@
-import type { Job, SearchSettings } from "@/lib/types";
+import type { DiscoveryRule, Job, SearchSettings } from "@/lib/types";
 import { looksRemote, stripHtml, type Fetcher } from "@/lib/http";
 import { linkedinSearches } from "@/lib/linkedinSearch";
 
@@ -10,6 +10,8 @@ export const APIFY_ACTORS = {
   linkedinJobs: "curious_coder~linkedin-jobs-scraper",
   linkedinPosts: "harvestapi~linkedin-post-search",
   careerPages: "conserving_celerytop~live-career-page-jobs-api",
+  /** About $0.10 per 1,000 jobs plus $0.001 a run. */
+  indeedJobs: "valig~indeed-jobs-scraper",
 } as const;
 
 type Item = Record<string, unknown>;
@@ -85,7 +87,97 @@ export function linkedinJobsInput(settings: SearchSettings, maxResults = setting
   return { urls, scrapeCompany: false, limitPerSource: perSearch };
 }
 
-export function mapLinkedinJob(item: Item): Job | null {
+/** The LinkedIn search for one discovery rule, looking back `hours`. Remote rules search the whole US with the remote filter. */
+export function linkedinRuleUrl(rule: DiscoveryRule, hours: number): string {
+  const p = new URLSearchParams({ keywords: rule.keywords.trim() });
+  if (rule.place === "remote_us") { p.set("location", "United States"); p.set("f_WT", "2"); }
+  else if (rule.place === "dfw") { p.set("location", "Dallas-Fort Worth Metroplex"); p.set("distance", "50"); }
+  else if (rule.place.trim()) p.set("location", rule.place.trim());
+  p.set("f_TPR", `r${Math.round(Math.max(1, hours) * 3600)}`);
+  p.set("f_JT", "F");
+  if (rule.easyApplyOnly) p.set("f_AL", "true");
+  return `https://www.linkedin.com/jobs/search/?${p.toString().replace(/\+/g, "%20")}`;
+}
+
+/** Plain words for a rule's place. */
+export function placeLabel(place: string): string {
+  return place === "remote_us" ? "Remote, United States" : place === "dfw" ? "Dallas-Fort Worth (50 mi)" : place || "Anywhere";
+}
+
+/** Indeed search for one discovery rule. Indeed only offers 1, 3, 7 or 14 days. */
+export function indeedInput(rule: DiscoveryRule, days: number) {
+  const window = [1, 3, 7, 14].find((d) => d >= Math.min(14, Math.max(1, Math.ceil(days)))) ?? 14;
+  const location = rule.place === "remote_us" ? "remote" : rule.place === "dfw" ? "Dallas, TX" : rule.place.trim();
+  return { country: "us", title: rule.keywords.trim(), ...(location ? { location } : {}), limit: Math.min(100, rule.maxResults * 4), datePosted: String(window) };
+}
+
+/** A date as ISO text, from ISO text, epoch seconds or milliseconds, or "3 days ago" / "Just posted" / "30+ days ago". */
+export function isoDate(v: string | undefined, now = new Date()): string | undefined {
+  if (!v) return undefined;
+  if (/^\d{10}$/.test(v)) return new Date(Number(v) * 1000).toISOString();
+  if (/^\d{13}$/.test(v)) return new Date(Number(v)).toISOString();
+  if (/just posted|today|hours? ago|minutes? ago/i.test(v)) return now.toISOString();
+  const ago = v.match(/(\d+)\+?\s*days?\s*ago/i);
+  if (ago) return new Date(now.getTime() - Number(ago[1]) * 864e5).toISOString();
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+}
+
+/** Text of a field that may be a string, a number, a list of strings, or a list of { label | name | text }. */
+function labels(item: Item, ...keys: string[]): string | undefined {
+  for (const k of keys) {
+    let v: unknown = item;
+    for (const p of k.split(".")) v = v && typeof v === "object" ? (v as Item)[p] : undefined;
+    if (Array.isArray(v)) {
+      const out = v.map((x) => (typeof x === "string" ? x : x && typeof x === "object" ? pick(x as Item, "label", "name", "text", "value") : undefined)).filter(Boolean);
+      if (out.length) return out.join(", ");
+    } else if (v && typeof v === "object") {
+      const keysOf = Object.keys(v as Item);
+      if (keysOf.length && keysOf.every((x) => typeof (v as Item)[x] === "string")) return Object.values(v as Item).join(", ");
+    } else if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return undefined;
+}
+
+/**
+ * One Indeed result. The scraper's field names are read defensively. The id is Indeed's job key, the same one
+ * job-alert emails carry, so a job seen in both is stored once.
+ */
+export function mapIndeedJob(item: Item, ruleId?: string): Job | null {
+  const key = pick(item, "jobKey", "jobkey", "key", "jk", "id");
+  const title = pick(item, "title", "jobTitle", "displayTitle");
+  const company = pick(item, "employer.name", "companyName", "company.name", "company", "employer");
+  if (!key || !title || !company) return null;
+  const city = pick(item, "location.city"), state = pick(item, "location.admin1Code", "location.state", "location.admin1");
+  const location = pick(item, "location.formatted.long", "location.formattedAddressLong", "location.formattedAddressShort", "formattedLocation", "jobLocation")
+    ?? ([city, state].filter(Boolean).join(", ") || (typeof item.location === "string" ? (item.location as string) : ""));
+  const description = stripHtml(pick(item, "description.text", "description.html", "descriptionText", "descriptionHtml", "description", "snippet") ?? "");
+  const remoteText = labels(item, "remoteWorkModel.type", "remoteWorkModel", "workplaceType", "remote") ?? "";
+  const types = labels(item, "jobTypes", "jobType", "attributes.jobTypes", "employmentType");
+  const salary = (item.baseSalary ?? item.salary) as Item | undefined;
+  const yearly = salary && /year/i.test(String(salary.unitOfWork ?? salary.unit ?? salary.period ?? ""));
+  const num = (k: string) => (salary && typeof salary[k] === "number" ? (salary[k] as number) : undefined);
+  const url = pick(item, "url", "jobUrl", "link", "viewJobLink") ?? `https://www.indeed.com/viewjob?jk=${key}`;
+  return {
+    id: `indeed:${key}`,
+    source: "indeed",
+    sourceId: key,
+    title,
+    company,
+    location,
+    remote: /remote/i.test(remoteText) || /^remote$/i.test(location.trim()) || looksRemote(location, title),
+    url: /^https?:/.test(url) ? url : `https://www.indeed.com/viewjob?jk=${key}`,
+    applyUrl: pick(item, "applyUrl", "thirdPartyApplyUrl", "employer.applyUrl"),
+    description,
+    postedAt: isoDate(pick(item, "datePublished", "datePosted", "pubDate", "postedAt", "date", "dateOnIndeed")),
+    employmentType: types,
+    salaryMin: yearly ? num("min") ?? num("minValue") : undefined,
+    salaryMax: yearly ? num("max") ?? num("maxValue") : undefined,
+    ...(ruleId ? { ruleId } : {}),
+  };
+}
+
+export function mapLinkedinJob(item: Item, ruleId?: string): Job | null {
   const id = pick(item, "id", "jobId", "job_id");
   const title = pick(item, "title", "jobTitle");
   const company = pick(item, "companyName", "company.name", "company");
@@ -111,6 +203,8 @@ export function mapLinkedinJob(item: Item): Job | null {
     applyUrl: applyUrl ?? url,
     description,
     postedAt: pick(item, "postedAt", "listedAt", "publishedAt"),
+    employmentType: pick(item, "employmentType", "jobType", "contractType"),
+    ...(typeof ruleId === "string" ? { ruleId } : {}),
     ats: applyUrl ? "other" : "linkedin",
     ...(easyApplySource ? { easyApply: !applyUrl, easyApplySource } : {}),
   };

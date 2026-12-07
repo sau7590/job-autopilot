@@ -1,6 +1,6 @@
-import { foreignOnly } from "@/agents/filter";
+import { notFullTime, notInUs } from "@/agents/filter";
 import { checkedRecently, discoverBoard, noBoardNote } from "@/agents/discover";
-import type { WatchCompany } from "@/lib/types";
+import type { SearchSettings, SourceName, WatchCompany } from "@/lib/types";
 /**
  * Background worker: one scan for every user. Runs hourly from GitHub Actions
  * (see .github/workflows/scan.yml), so long scans are not limited by web hosting timeouts.
@@ -71,14 +71,40 @@ async function discoverBoards(db: ReturnType<typeof serviceClient>, u: Awaited<R
   console.log(`board discovery: checked ${due.length} website-only companies, switched ${switched} to free feeds; ${left} still website-only`);
 }
 
-/** Jobs to review that turned out to be outside the US (scored before that filter existed) move to archived. */
-async function archiveForeign(db: ReturnType<typeof serviceClient>, userId: string) {
-  const { data } = await db.from("jobs").select("id, location").eq("user_id", userId).eq("status", "new").limit(1000);
-  const ids = (data ?? []).filter((j) => foreignOnly(j.location ?? "")).map((j) => j.id);
-  if (!ids.length) return;
-  const { error } = await db.from("jobs").update({ status: "archived", status_at: new Date().toISOString() }).eq("user_id", userId).in("id", ids);
-  if (error) throw error;
-  console.log(`archived ${ids.length} jobs to review that are located only outside the US`);
+/**
+ * Jobs waiting for you or for a score that no longer fit (posted too long ago, outside the US, not full-time) move to
+ * Filtered out, with the reason. Jobs you approved or applied to are never touched.
+ */
+async function cleanQueue(db: ReturnType<typeof serviceClient>, userId: string, s: SearchSettings) {
+  const { data } = await db.from("jobs").select("id, source, title, location, description, employment_type, posted_at")
+    .eq("user_id", userId).in("status", ["new", "pending"]).limit(5000);
+  const cutoff = Date.now() - s.maxPostingAgeDays * 864e5;
+  const byReason = new Map<string, string[]>();
+  for (const j of data ?? []) {
+    const job = { title: j.title, location: j.location ?? "", description: j.description ?? "", employmentType: j.employment_type ?? undefined };
+    const reason = j.source !== "manual" && j.posted_at && new Date(j.posted_at).getTime() < cutoff ? "too old"
+      : notInUs(job) ? "outside the US" : notFullTime(job) ? "not full-time" : null;
+    if (reason) byReason.set(reason, [...(byReason.get(reason) ?? []), j.id]);
+  }
+  for (const [reason, ids] of byReason) {
+    for (let i = 0; i < ids.length; i += 200) {
+      const { error } = await db.from("jobs").update({ status: "filtered", status_at: new Date().toISOString(), filter_reason: reason })
+        .eq("user_id", userId).in("id", ids.slice(i, i + 200));
+      if (error) throw error;
+    }
+    console.log(`moved ${ids.length} waiting jobs to Filtered out: ${reason}`);
+  }
+}
+
+/** A manual scan can be limited to some sources: linkedin, indeed, ats (company job boards and career sites), posts. */
+const SOURCE_GROUPS: Record<string, SourceName[]> = {
+  linkedin: ["linkedin_jobs"], indeed: ["indeed"], posts: ["linkedin_posts"],
+  ats: ["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "career_pages"],
+};
+function limitSources(s: SearchSettings, groups: string[]): SearchSettings {
+  if (!groups.length) return s;
+  const allowed = new Set(groups.flatMap((g) => SOURCE_GROUPS[g] ?? []));
+  return { ...s, sources: Object.fromEntries(Object.entries(s.sources).map(([k, v]) => [k, v && allowed.has(k as SourceName)])) as SearchSettings["sources"] };
 }
 
 async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
@@ -90,15 +116,23 @@ async function main() {
   const db = serviceClient();
   const failures: string[] = [];
   console.log(`models: scorer ${process.env.SCORER_MODEL || "claude-opus-5-5 (default)"}, writer ${process.env.CLAUDE_MODEL || "claude-opus-5-5 (default)"}; Anthropic key ${process.env.ANTHROPIC_API_KEY ? "set" : "MISSING"}; Apify token ${process.env.APIFY_TOKEN ? "set" : "MISSING"}`);
-  const users = await loadUsers(db);
+  const manual = process.env.SCAN_TRIGGER === "manual";
+  const onlyUser = process.env.SCAN_USER?.trim();
+  const groups = (process.env.SCAN_SOURCES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const force = !!process.env.FORCE_SCAN || manual;
+  const users = (await loadUsers(db)).filter((u) => !onlyUser || u.userId === onlyUser);
   for (const u of users) {
-    if (!process.env.FORCE_SCAN && !inScanWindow(u.settings)) {
+    if (!force && u.settings.autoScan === false) {
+      console.log(`skip ${u.userId}: scheduled scans are off (manual scans only)`);
+      continue;
+    }
+    if (!force && !inScanWindow(u.settings)) {
       console.log(`skip ${u.userId}: outside scan hours (${windowLabel(u.settings)})`);
       continue;
     }
     const { data: last } = await db.from("scan_runs").select("started_at").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(1);
     const hoursSince = last?.[0] ? (Date.now() - new Date(last[0].started_at).getTime()) / 36e5 : Infinity;
-    if (hoursSince < u.settings.cadenceHours - 0.25 && !process.env.FORCE_SCAN) {
+    if (hoursSince < u.settings.cadenceHours - 0.25 && !force) {
       console.log(`skip ${u.userId}: last scan ${hoursSince.toFixed(1)}h ago`);
       continue;
     }
@@ -107,19 +141,27 @@ async function main() {
       continue;
     }
     const { data: recent } = await db.from("scan_runs").select("started_at, source_logs").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(30);
-    const lastLinkedinJobsAt = (recent ?? []).find((r) => (r.source_logs ?? []).some((l: { source: string; ok: boolean; target: string }) =>
-      l.source === "linkedin_jobs" && l.ok && !l.target.startsWith("skipped")))?.started_at ?? null;
+    const lastRan = (source: string) => (recent ?? []).find((r) => (r.source_logs ?? []).some((l: { source: string; ok: boolean; target: string }) =>
+      l.source === source && l.ok && !l.target.startsWith("skipped")))?.started_at ?? null;
+    // A manual scan that includes LinkedIn or Indeed runs them now; their look-back still starts at the last run, so nothing is paid for twice.
+    const lastLinkedinJobsAt = lastRan("linkedin_jobs"), lastIndeedAt = lastRan("indeed");
+    const settings = limitSources(u.settings, manual ? groups : []);
     await discoverBoards(db, u).catch((e) => console.warn(`Board discovery failed: ${e.message}`));
-    await archiveForeign(db, u.userId).catch((e) => console.warn(`Foreign job cleanup failed: ${e.message}`));
+    await cleanQueue(db, u.userId, u.settings).catch((e) => console.warn(`Queue cleanup failed: ${e.message}`));
     const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
     const { data: monthRuns } = await db.from("scan_runs").select("apify_cost_usd").eq("user_id", u.userId).gte("started_at", monthStart.toISOString());
     const apifySpentThisMonthUsd = (monthRuns ?? []).reduce((a, r) => a + Number(r.apify_cost_usd ?? 0), 0);
     const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
     const result = await runScan({
-      settings: u.settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, backlog: u.backlog, lastLinkedinJobsAt: process.env.FORCE_SCAN ? null : lastLinkedinJobsAt, apifySpentThisMonthUsd, scorer,
+      settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, backlog: u.backlog, apifySpentThisMonthUsd, scorer,
+      lastLinkedinJobsAt, lastIndeedAt, forceSearch: force,
       apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
     });
-    await saveScan(db, u.userId, result, u.settings.scoreThreshold);
+    await saveScan(db, u.userId, result, u.settings.scoreThreshold, {
+      trigger: manual ? "manual" : "scheduled",
+      sources: Object.entries(settings.sources).filter(([, on]) => on).map(([k]) => k),
+      llmTokens: scorer.usage,
+    });
     await recordWatchlistHealth(db, u.userId, result.logs).catch((e) => console.warn(`Watchlist health not saved: ${e.message}`));
     report(u.userId, result);
     await printTopJobs(db, u.userId).catch((e) => console.warn(`Top jobs not printed: ${e.message}`));

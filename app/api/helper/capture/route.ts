@@ -14,7 +14,7 @@ export async function POST(req: Request) {
     const userId = await requireHelper(req);
     const payload = (await req.json()) as CapturePayload;
     const jobs = jobsFromCapture(payload).slice(0, 100);
-    const kept = await saveFoundJobs(serviceClient(), userId, jobs, "Saved from a LinkedIn search page. Not scored yet.");
+    const kept = await saveFoundJobs(serviceClient(), userId, jobs, "Saved from a LinkedIn search page. Not scored yet.", () => "capture");
     return cors(Response.json({ saved: jobs.map((j) => j.sourceId), kept, easyApply: jobs.filter((j) => j.easyApplySource === "search_card").length }));
   } catch (e) {
     return cors(e instanceof Response ? e : new Response((e as Error).message, { status: 500 }));

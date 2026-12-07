@@ -1,0 +1,62 @@
+import { describe, it, expect } from "vitest";
+import { runScan } from "@/agents/orchestrator";
+import { indeedInput, isoDate, linkedinRuleUrl, mapIndeedJob } from "@/agents/sources/apify";
+import { DEFAULT_RULES, DEFAULT_SETTINGS } from "@/config/defaults";
+import { fakeFetch } from "./helpers";
+
+const rule = { ...DEFAULT_RULES[0], keywords: "Forward Deployed Engineer", place: "remote_us" };
+
+describe("discovery rules", () => {
+  it("builds a full-time LinkedIn search for a rule, Easy Apply only when asked", () => {
+    const url = linkedinRuleUrl(rule, 28);
+    expect(url).toContain("keywords=Forward%20Deployed%20Engineer");
+    expect(url).toContain("f_WT=2");
+    expect(url).toContain("f_TPR=r100800");
+    expect(url).toContain("f_JT=F");
+    expect(url).not.toContain("f_AL");
+    expect(linkedinRuleUrl({ ...rule, place: "dfw", easyApplyOnly: true }, 24)).toMatch(/distance=50.*f_AL=true/);
+  });
+
+  it("asks Indeed for the smallest window that covers the gap", () => {
+    expect(indeedInput(rule, 1.2)).toMatchObject({ country: "us", title: "Forward Deployed Engineer", location: "remote", datePosted: "3" });
+    expect(indeedInput({ ...rule, place: "dfw" }, 30)).toMatchObject({ location: "Dallas, TX", datePosted: "14" });
+  });
+
+  it("reads Indeed results with the same id as Indeed alert emails", () => {
+    const j = mapIndeedJob({
+      jobKey: "0123456789abcdef", title: "Senior Manager, AI", employer: { name: "Acme" }, location: { city: "Plano", admin1Code: "TX" },
+      description: { text: "Lead the AI team." }, jobTypes: { abc: "Full-time" }, datePublished: 1733500000000,
+    }, "rule:r5")!;
+    expect(j).toMatchObject({ id: "indeed:0123456789abcdef", company: "Acme", location: "Plano, TX", employmentType: "Full-time", ruleId: "rule:r5", source: "indeed" });
+    expect(j.url).toBe("https://www.indeed.com/viewjob?jk=0123456789abcdef");
+    expect(j.postedAt).toBe(new Date(1733500000000).toISOString());
+    expect(mapIndeedJob({ title: "x" })).toBeNull();
+  });
+
+  it("turns relative dates into ISO dates", () => {
+    const now = new Date("2026-12-07T00:00:00Z");
+    expect(isoDate("3 days ago", now)).toBe("2026-12-04T00:00:00.000Z");
+    expect(isoDate("Just posted", now)).toBe(now.toISOString());
+    expect(isoDate("nonsense")).toBeUndefined();
+  });
+
+  it("runs each enabled rule on LinkedIn and Indeed and tags its jobs with the rule", async () => {
+    const run = (ds: string) => JSON.stringify({ data: { id: ds, status: "SUCCEEDED", defaultDatasetId: ds, usageTotalUsd: 0.01 } });
+    const fetcher = fakeFetch({
+      "linkedin-jobs-scraper/runs": run("li"), "indeed-jobs-scraper/runs": run("in"),
+      "datasets/li/items": JSON.stringify([{ id: "9", title: "Forward Deployed Engineer", companyName: "Acme", link: "https://linkedin.com/jobs/view/9", location: "United States", workplaceType: "Remote", postedAt: "2026-12-06" }]),
+      "datasets/in/items": JSON.stringify([{ jobKey: "aaaaaaaaaaaaaaaa", title: "Forward Deployed Engineer", companyName: "Beta", location: "Remote", datePublished: "2026-12-06", remoteWorkModel: { type: "REMOTE_ALWAYS" } }]),
+    });
+    const r = await runScan({
+      settings: { ...DEFAULT_SETTINGS, discoveryRules: [rule, { ...rule, id: "off", n: 2, enabled: false }] },
+      watchlist: [], connections: [], seenIds: new Set<string>(), apifyToken: "t", fetcher, now: new Date("2026-12-07T00:00:00Z"),
+      scorer: { score: async (job) => ({ jobId: job.id, score: 80, grade: "B", track: "fde", reasons: [], matchedSkills: [], missingSkills: [], seniorityFit: "match", workAuthFlag: false, summary: "" }) },
+    });
+    expect(r.logs.map((l) => [l.source, l.target, l.count])).toEqual([
+      ["linkedin_jobs", "Rule #1: Forward Deployed Engineer · Remote, United States", 1],
+      ["indeed", "Rule #1: Forward Deployed Engineer · Remote, United States", 1],
+    ]);
+    expect(r.scored.map((s) => s.job.ruleId)).toEqual(["rule:r1", "rule:r1"]);
+    expect(r.apifyCostUsd).toBeCloseTo(0.02);
+  });
+});
