@@ -4,6 +4,9 @@ import { useState } from "react";
 import { saveBlob, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { ago } from "@/ui/Shell";
+import { InboxView } from "@/ui/InboxView";
+import { ApplyTools } from "@/ui/ApplyTools";
+import { sourceLabel } from "@/lib/labels";
 
 const STAGES = ["applied", "recruiter_reply", "assessment", "interview", "offer", "rejected", "withdrawn", "ghosted"];
 const METHOD: Record<string, string> = { assisted: "You marked it applied", manual: "Added by hand", helper_fill: "Form helper", auto_submit: "Auto-submitted", email_detected: "Found in your inbox" };
@@ -54,7 +57,7 @@ export default function Applications() {
     <>
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div>
-          <h1>Applications</h1>
+          <h1>Applications &amp; Inbox</h1>
           <p className="muted">
             <span className="badge-ok">Confirmed</span> means a confirmation email (for example “Thanks for applying” or LinkedIn’s “Your application was sent”) reached your job inbox.
             Stages move by themselves when replies arrive, and you can change them here too.
@@ -69,6 +72,11 @@ export default function Applications() {
           <div className="stat" key={s}><div className="stat-value">{list.filter((a) => a.stage === s).length}</div><div className="stat-label">{s.replace("_", " ")}</div></div>
         ))}
       </div>
+      <div className="cc-grid">
+        <Breakdown title="By source" rows={tally(list, (a) => sourceLabel(a.job_id.split(":")[0]))} />
+        <Breakdown title="By resume" rows={tally(list, (a) => (a.resume_version === "ai_manager" ? "AI Manager" : a.resume_version ? "FDE" : "Not recorded"))} />
+        <Breakdown title="By week applied" rows={tally(list, (a) => weekOf(a.applied_at)).sort((x, y) => (x[0] < y[0] ? 1 : -1)).slice(0, 8)} />
+      </div>
       {due.length > 0 && <div className="card"><strong>Follow-ups due:</strong> {due.map((a) => `${a.title} at ${a.company}`).join("; ")}</div>}
       <div className="tabs">
         {(["all", "confirmed", "unconfirmed"] as const).map((k) => (
@@ -78,7 +86,7 @@ export default function Applications() {
       <div className="table-wrap"><table>
         <thead><tr><th>Role</th><th>Applied</th><th>Proof</th><th>Stage</th><th>Emails</th><th>Next step</th><th></th></tr></thead>
         <tbody>
-          {shown.length === 0 && <tr><td colSpan={7} className="muted">No applications here yet. Approve a job in <Link href="/jobs">Jobs</Link>, apply, then press “I applied”.</td></tr>}
+          {shown.length === 0 && <tr><td colSpan={7} className="muted">No applications here yet. Open a job in the <Link href="/">Command Center</Link>, apply, then press “I applied”.</td></tr>}
           {shown.map((a) => (
             <tr key={a.id}>
               <td><strong>{a.title}</strong><br />{a.company}<br /><span className="muted small">{METHOD[a.method] ?? a.method}{a.resume_version ? ` · ${a.resume_version === "ai_manager" ? "AI Manager" : "FDE"} resume` : ""}</span></td>
@@ -97,6 +105,9 @@ export default function Applications() {
           ))}
         </tbody>
       </table></div>
+      <h2>Inbox</h2>
+      <InboxView />
+      <ApplyTools />
       {toast && (
         <div className="toast">
           <span>{toast.text}</span>
@@ -105,5 +116,27 @@ export default function Applications() {
         </div>
       )}
     </>
+  );
+}
+
+function tally<T>(list: T[], key: (t: T) => string): [string, number][] {
+  const m = new Map<string, number>();
+  for (const x of list) m.set(key(x), (m.get(key(x)) ?? 0) + 1);
+  return [...m].sort((a, b) => b[1] - a[1]);
+}
+/** Monday of the week, as "Dec 1". */
+function weekOf(iso: string): string {
+  const d = new Date(iso); d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+function Breakdown({ title, rows }: { title: string; rows: [string, number][] }) {
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  return (
+    <div className="card"><strong>{title}</strong>
+      {rows.length ? <div className="hbars" style={{ marginTop: 8 }}>{rows.map(([k, n]) => (
+        <div key={k} style={{ display: "contents" }}><span>{/^\d{4}-/.test(k) ? `Week of ${new Date(k + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : k}</span>
+          <div><div className="bar" style={{ width: `${(100 * n) / max}%` }} title={`${k}: ${n}`} /></div><strong>{n}</strong></div>
+      ))}</div> : <p className="small muted">No applications yet.</p>}
+    </div>
   );
 }

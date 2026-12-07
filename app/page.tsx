@@ -1,104 +1,97 @@
 "use client";
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { supabase } from "@/lib/browser";
+import { useEffect, useMemo, useState } from "react";
+import { selectAll, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { Stat, ago } from "@/ui/Shell";
 import { DEFAULT_SETTINGS } from "@/config/defaults";
-import { windowLabel } from "@/lib/schedule";
 import { RunScan } from "@/ui/RunScan";
-import { ruleLabel, scoreClass, sourceLabel, TRACK_LABEL } from "@/lib/labels";
+import { JobFeed } from "@/ui/JobFeed";
+import { ruleLabel, sourceLabel } from "@/lib/labels";
 import type { SearchSettings } from "@/lib/types";
 
-type Run = { started_at: string; fetched: number; after_dedupe: number; new_jobs: number; passed_rules: number; passed_all: number | null; scored: number; auto_approved: number };
-type JobLite = { id: string; title: string; company: string; score: number; track: string | null; status: string; first_seen_at: string; posted_at: string | null; remote: boolean; location: string; source: string; rule_id: string | null; referral_names: string[] | null };
-type App = { stage: string; applied_at: string; confirmed_at: string | null; follow_up_on: string | null };
+type Run = { started_at: string; finished_at: string | null; trigger: string | null; fetched: number; after_dedupe: number; new_jobs: number; passed_rules: number; passed_all: number | null; scored: number };
+type Lite = { source: string; rule_id: string | null; track: string | null; status: string; first_seen_at: string; referral_names: string[] | null };
 
-export default function Home() {
-  const runs = useData(() => supabase().from("scan_runs").select("*").order("started_at", { ascending: false }).limit(8));
-  const jobs = useData(() => supabase().from("jobs").select("id,title,company,score,track,status,first_seen_at,posted_at,remote,location,source,rule_id,referral_names").in("status", ["new", "approved", "applied", "snoozed", "skipped"]).order("score", { ascending: false, nullsFirst: false }).limit(1000));
-  const apps = useData(() => supabase().from("applications").select("stage, applied_at, confirmed_at, follow_up_on"));
-  const [settings, setSettings] = useState<SearchSettings>(DEFAULT_SETTINGS);
-  useEffect(() => { supabase().from("profiles").select("settings").single().then(({ data }) => data && setSettings({ ...DEFAULT_SETTINGS, ...(data.settings ?? {}) })); }, []);
+const OPEN = new Set(["new", "approved"]);
+const IN_MARKET = new Set(["new", "approved", "applied", "done", "skipped", "snoozed", "archived", "pending"]);
 
-  const r = (runs.data as Run[] | null) ?? [];
-  const j = (jobs.data as JobLite[] | null) ?? [];
-  const a = (apps.data as App[] | null) ?? [];
-  const toReview = j.filter((x) => x.status === "new");
-  const strong = toReview.filter((x) => x.score >= 70);
-  const approved = j.filter((x) => x.status === "approved");
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const due = a.filter((x) => x.stage === "applied" && x.follow_up_on && x.follow_up_on <= todayStr);
-  const responded = a.filter((x) => !["applied", "ghosted"].includes(x.stage)).length;
-  const newToday = j.filter((x) => Date.now() - new Date(x.first_seen_at).getTime() < 864e5);
-  const last = r[0];
-  // One scan, not a sum of scans: every scan re-reads every company's whole job board, so adding scans up counts the same jobs again and again.
-  const funnel: [string, number, string][] = [
-    ["Raw openings read", last?.fetched ?? 0, "every opening at every company and search, all departments"],
-    ["Unique jobs", last?.after_dedupe ?? 0, "the same job on several sites counted once"],
-    ["Fit your filters", last?.passed_all ?? last?.passed_rules ?? 0, "title and seniority, US only, full-time, posted in the last 14 days"],
-    ["New since earlier scans", last?.passed_rules ?? 0, "fit your filters and not seen before"],
-    ["Scored by Claude", last?.scored ?? 0, "only new jobs are scored"],
-  ];
-  const max = Math.max(1, ...funnel.map((f) => f[1]));
-
+/** Horizontal bars for one series: label, bar, value. Sorted biggest first; hover shows the exact count. */
+function Bars({ rows, unit }: { rows: [string, number][]; unit: string }) {
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  if (!rows.length) return <p className="small muted">Nothing yet. Bars fill in after the next scan.</p>;
   return (
-    <>
-      <h1>Today</h1>
-      <p className="muted">
-        Last scan {ago(last?.started_at)}. Scans run every {settings.cadenceHours} hours, {windowLabel(settings)}. <Link href="/sources">See what each scan checked</Link>.
-      </p>
-
-      <RunScan />
-      <div className="grid" style={{ marginTop: 12 }}>
-        <Link href="/jobs?tab=new" className="stat-link"><Stat label="Jobs to review" value={toReview.length} hint={`${strong.length} scored 70 or more`} /></Link>
-        <Link href="/jobs?tab=approved" className="stat-link"><Stat label="Approved, not applied yet" value={approved.length} hint="Tailored resumes ready" /></Link>
-        <Link href="/applications" className="stat-link"><Stat label="Applied" value={a.length} hint={`${a.filter((x) => x.confirmed_at).length} confirmed by email`} /></Link>
-        <Link href="/applications" className="stat-link"><Stat label="Responses" value={responded} hint={a.length ? `${Math.round((100 * responded) / a.length)}% response rate` : undefined} /></Link>
-        <Link href="/applications" className="stat-link"><Stat label="Follow-ups due" value={due.length} /></Link>
-      </div>
-
-      <div className="card hint" style={{ marginTop: 14 }}>
-        <strong>How it works.</strong> Scans find jobs and Claude scores each one against your resume. Review them in <Link href="/jobs">Jobs</Link>.
-        Approving a job tailors your resume for it, and you can download that as a Word file. Apply, then press <em>I applied</em>.
-        When the confirmation email reaches your job inbox, the application is marked <span className="badge-ok">confirmed</span>.
-        Settings holds the search rules and the list of companies we watch. The jobs themselves are all in Jobs.
-      </div>
-
-      <h2>Best jobs waiting for you</h2>
-      <table>
-        <thead><tr><th>Match</th><th>Role</th><th>Company</th><th>Where</th><th>Source and rule</th><th>Posted</th><th>Found by us</th></tr></thead>
-        <tbody>
-          {toReview.length === 0 && <tr><td colSpan={7} className="muted">Nothing waiting. New jobs appear after each scan.</td></tr>}
-          {toReview.slice(0, 10).map((x) => (
-            <tr key={x.id}>
-              <td><span className={`pill ${scoreClass(x.score)}`}>{x.score}</span> <span className="small muted">{TRACK_LABEL[x.track ?? ""] ?? ""}</span></td>
-              <td><Link href={`/jobs#${encodeURIComponent(x.id)}`}>{x.title}</Link></td>
-              <td>{x.company}{x.referral_names?.length ? <div className="small ok">Referral available ({x.referral_names.length})</div> : null}</td>
-              <td className="small">{x.remote ? "Remote" : x.location || "Not stated"}</td>
-              <td className="small">{sourceLabel(x.source)}<div className="muted">{ruleLabel(x.rule_id)}</div></td>
-              <td className="small" title={x.posted_at ?? ""}>{x.posted_at ? <>{ago(x.posted_at)}<div className="muted">{new Date(x.posted_at).toLocaleDateString()}</div></> : <span className="muted">not stated</span>}</td>
-              <td className="small" title={x.first_seen_at}>{ago(x.first_seen_at)}<div className="muted">{new Date(x.first_seen_at).toLocaleDateString()}</div></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {toReview.length > 10 && <p><Link href="/jobs">See all {toReview.length} jobs to review →</Link></p>}
-
-      <h2>Latest scan, from raw openings to scored ({ago(last?.started_at)})</h2>
-      <p className="small muted">{newToday.length} new jobs reached your list in the last 24 hours.</p>
-      <div className="card">
-        {funnel.map(([label, n, hint]) => (
-          <div key={label} className="row" style={{ margin: "6px 0" }}>
-            <div style={{ width: 190 }}>{label}</div>
-            <div className="funnel-bar" style={{ width: `${Math.max(2, (45 * n) / max)}%` }} />
-            <strong>{n.toLocaleString()}</strong>
-            <span className="small muted">{hint}</span>
-          </div>
-        ))}
-        <p className="small muted">Raw openings are free to read (company job boards) or capped (LinkedIn, Indeed). Claude only scores new jobs that fit your filters.</p>
-      </div>
-    </>
+    <div className="hbars" role="table" aria-label={unit}>
+      {rows.map(([label, n]) => (
+        <div key={label} style={{ display: "contents" }} role="row">
+          <span role="cell">{label}</span>
+          <div role="cell"><div className="bar" style={{ width: `${(100 * n) / max}%` }} title={`${label}: ${n.toLocaleString()} ${unit}`} /></div>
+          <strong role="cell">{n.toLocaleString()}</strong>
+        </div>
+      ))}
+    </div>
   );
 }
 
+export default function CommandCenter() {
+  const runs = useData(() => supabase().from("scan_runs").select("started_at,finished_at,trigger,fetched,after_dedupe,new_jobs,passed_rules,passed_all,scored").order("started_at", { ascending: false }).limit(1));
+  const recent = useData(() => selectAll<Lite>((a, b) => supabase().from("jobs").select("source,rule_id,track,status,first_seen_at,referral_names")
+    .neq("status", "filtered").gte("first_seen_at", new Date(Date.now() - 30 * 864e5).toISOString()).order("id").range(a, b), 20000));
+  const [settings, setSettings] = useState<SearchSettings>(DEFAULT_SETTINGS);
+  const [windowDays, setWindowDays] = useState(7);
+  useEffect(() => { supabase().from("profiles").select("settings").single().then(({ data }) => data && setSettings({ ...DEFAULT_SETTINGS, ...(data.settings ?? {}) })); }, []);
+  const rules = settings.discoveryRules ?? [];
+  const last = ((runs.data as Run[] | null) ?? [])[0];
+  const jobs = (recent.data as Lite[] | null) ?? [];
+
+  const k = useMemo(() => {
+    const since = (d: number) => jobs.filter((j) => IN_MARKET.has(j.status) && Date.now() - new Date(j.first_seen_at).getTime() < d * 864e5 && j.status !== "pending");
+    const d1 = since(1), d7 = since(7);
+    const split = (l: Lite[]) => `${l.filter((j) => j.track === "fde").length} FDE · ${l.filter((j) => j.track === "ai_manager").length} AI Manager`;
+    const open = jobs.filter((j) => OPEN.has(j.status));
+    return { d1, d7, split, open, refs: open.filter((j) => j.referral_names?.length).length, review: jobs.filter((j) => j.status === "new").length };
+  }, [jobs]);
+
+  const windowJobs = jobs.filter((j) => Date.now() - new Date(j.first_seen_at).getTime() < windowDays * 864e5);
+  const count = (key: (j: Lite) => string) => {
+    const m = new Map<string, number>();
+    for (const j of windowJobs) m.set(key(j), (m.get(key(j)) ?? 0) + 1);
+    return [...m].sort((a, b) => b[1] - a[1]);
+  };
+  const ruleName = (id: string | null) => {
+    const r = id?.startsWith("rule:") ? rules.find((x) => `rule:${x.id}` === id) : undefined;
+    return r ? `Rule #${r.n}: ${r.keywords}` : ruleLabel(id);
+  };
+
+  return (
+    <>
+      <h1>Command Center</h1>
+      <p className="muted">
+        Last scan {ago(last?.started_at)}{last?.trigger === "manual" ? " (manual)" : ""}: {last?.fetched?.toLocaleString() ?? 0} raw openings read,{" "}
+        {(last?.passed_all ?? last?.passed_rules ?? 0).toLocaleString()} fit your filters (US, full-time, posted in the last {settings.maxPostingAgeDays} days),{" "}
+        {last?.scored ?? 0} new ones scored. <a href="/sources">Scan details</a>
+      </p>
+      <RunScan compact />
+
+      <div className="grid" style={{ marginTop: 12 }}>
+        <Stat label="New in the last 24 hours" value={k.d1.length} hint={k.split(k.d1)} />
+        <Stat label="New in the last 7 days" value={k.d7.length} hint={k.split(k.d7)} />
+        <Stat label="To review" value={k.review} />
+        <Stat label="Referral available" value={k.refs} hint="open jobs where a connection works" />
+      </div>
+
+      <div className="row" style={{ marginTop: 14, gap: 8 }}>
+        <strong>Where jobs came from</strong>
+        {[[1, "24 hours"], [7, "7 days"], [30, "30 days"]].map(([d, l]) => (
+          <button key={d} className={`fpill${windowDays === d ? " on" : ""}`} onClick={() => setWindowDays(d as number)}>{l}</button>
+        ))}
+        <span className="small muted">Jobs that fit your filters, by when we discovered them.</span>
+      </div>
+      <div className="cc-grid">
+        <div className="card"><strong>By source</strong><div style={{ marginTop: 8 }}><Bars rows={count((j) => sourceLabel(j.source))} unit="jobs" /></div></div>
+        <div className="card"><strong>By discovery rule or channel</strong><div style={{ marginTop: 8 }}><Bars rows={count((j) => ruleName(j.rule_id))} unit="jobs" /></div></div>
+      </div>
+
+      <JobFeed rules={rules} />
+    </>
+  );
+}

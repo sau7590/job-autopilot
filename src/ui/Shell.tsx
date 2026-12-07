@@ -6,8 +6,7 @@ import { supabase } from "@/lib/browser";
 import { useSession } from "./hooks";
 
 const NAV = [
-  ["/", "Home"], ["/jobs", "Jobs"], ["/applications", "Applications"], ["/inbox", "Inbox"],
-  ["/sources", "Search sources"], ["/easy-apply", "Easy Apply"], ["/capture", "Capture"], ["/helper", "Apply helper"], ["/insights", "Insights"], ["/settings", "Settings"],
+  ["/", "Command Center"], ["/applications", "Applications & Inbox"], ["/sources", "Discovery Rules & Sources"], ["/settings", "Settings"],
 ] as const;
 
 export function Shell({ children }: { children: ReactNode }) {

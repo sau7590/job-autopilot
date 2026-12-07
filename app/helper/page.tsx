@@ -18,7 +18,7 @@ export default function Helper() {
     <div>
       <h1>Apply helper for LinkedIn Easy Apply</h1>
       <div className="card" id="start">
-        <p>Approve jobs in <Link href="/jobs?tab=approved">Jobs</Link>, then press Start. Each job opens on LinkedIn. Click <b>Easy Apply</b>, and the helper fills each page from your saved answers and resume.
+        <p>Approve jobs in <Link href="/?tab=approved">Command Center</Link>, then press Start. Each job opens on LinkedIn. Click <b>Easy Apply</b>, and the helper fills each page from your saved answers and resume.
           Green fields were filled; yellow ones need you. Click Next on each page, check the last page, and click <b>Submit application</b> yourself.
           The helper marks the job applied and the panel&apos;s <b>Next approved job</b> button opens the next one.</p>
         <button className="primary" onClick={start}>Start: open my next approved job</button> <span className="muted small">{msg}</span>
