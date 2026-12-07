@@ -3,12 +3,13 @@ import type { Fetcher } from "@/lib/http";
 import { fetchGreenhouse } from "./sources/greenhouse";
 import { fetchLever } from "./sources/lever";
 import { fetchAshby } from "./sources/ashby";
-import { APIFY_ACTORS, careerPagesInput, mapCareerPageJob, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor as runApifyActor, ApifyCreditError, linkedinRuleUrl, indeedInput, mapIndeedJob, placeLabel } from "./sources/apify";
+import { APIFY_ACTORS, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor as runApifyActor, ApifyCreditError, linkedinRuleUrl, indeedInput, mapIndeedJob, placeLabel } from "./sources/apify";
 import { DEFAULT_RULES } from "@/config/defaults";
+import { enrichFromPage, readCareerSite, type Extractor, type PageCache } from "./careerSite";
 import { fetchWorkday } from "./sources/workday";
 import { fetchSmartRecruiters } from "./sources/smartrecruiters";
 import { applyRules, dedupe, priority, titleReason } from "./filter";
-import { contactsAt, type Connection } from "./referrals";
+import { contactsAt, postWatchList, type Connection } from "./referrals";
 
 /** One line on the portal's Search transparency page. */
 export interface SourceRunLog {
@@ -45,6 +46,8 @@ export interface ScanResult {
   filtered: { job: Job; reason: string }[];
   /** Unique jobs (new or seen before) that pass your filters: the real size of your market right now. */
   passedAll: number;
+  /** What was learned about each careers page this scan, to remember for the next one. */
+  careerPages: { slug: string; careersUrl: string | null; pageHash: string | null; pageJobs: Job[] | null }[];
 }
 
 export interface ScanDeps {
@@ -69,6 +72,12 @@ export interface ScanDeps {
   forceSearch?: boolean;
   /** Apify spend so far this calendar month, checked against settings.apifyMonthlyBudgetUsd. */
   apifySpentThisMonthUsd?: number;
+  /** What earlier scans remember about each website-only company's careers page (by watchlist slug). */
+  careerCache?: Map<string, PageCache>;
+  /** Reads job links from a careers page with Claude when it has no JobPosting data. Without it, such pages are skipped. */
+  careerExtractor?: Extractor;
+  /** Most careers pages Claude may read per scan (unchanged pages are free and don't count). */
+  maxCareerPagesByClaude?: number;
   /** Cap on LLM calls per scan (budget guard). */
   maxScoresPerScan?: number;
   concurrency?: number;
@@ -99,7 +108,7 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
 
 const ATS_SOURCES = new Set<string>(["greenhouse", "lever", "ashby", "workday", "smartrecruiters"]);
 
-export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: SourceRunLog[]; apifyCostUsd: number }> {
+export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: SourceRunLog[]; apifyCostUsd: number; careerPages: ScanResult["careerPages"] }> {
   const { settings: s, fetcher } = deps;
   const logs: SourceRunLog[] = [];
   const jobs: Job[] = [];
@@ -116,6 +125,24 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
     logs.push({ source: c.ats as SourceName, target: c.slug, ok: !error, count: res?.length ?? 0, error, ms });
     if (res) jobs.push(...res.map((j) => ({ ...j, ruleId: j.ruleId ?? "watchlist" })));
   });
+
+  // Website-only companies: read their own careers pages, free unless Claude has to read a changed page.
+  const careerPages: ScanResult["careerPages"] = [];
+  const websites = deps.watchlist.filter((c) => c.ats === "other");
+  if (s.sources.career_pages && websites.length) {
+    let claudeLeft = deps.maxCareerPagesByClaude ?? 25;
+    await pool(websites, 6, async (c) => {
+      const cache = deps.careerCache?.get(c.slug) ?? {};
+      const extract = deps.careerExtractor && claudeLeft > 0 ? (async (...a: Parameters<Extractor>) => { claudeLeft--; return deps.careerExtractor!(...a); }) : undefined;
+      const [r, ms, error] = await timed(() => readCareerSite(c, cache, fetcher, extract));
+      logs.push({ source: "career_pages", target: c.slug, ok: !error && !!r?.careersUrl, count: r?.jobs.length ?? 0, ms, ruleId: "career_sites",
+        error: error ?? (r && !r.careersUrl ? "careers page not found" : r?.method === "none" && !extract ? "page has no job data; waiting for a Claude read" : undefined) });
+      if (r) {
+        jobs.push(...r.jobs);
+        careerPages.push({ slug: c.slug, careersUrl: r.careersUrl, pageHash: r.pageHash, pageJobs: r.method === "claude" || r.method === "cached" ? r.jobs : null });
+      }
+    });
+  }
 
   let apifyCost = 0;
   const budget = s.apifyMonthlyBudgetUsd ?? 10;
@@ -161,16 +188,9 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
     await searchSource("indeed", deps.lastIndeedAt, async (r, hours) =>
       (await runActor(APIFY_ACTORS.indeedJobs, indeedInput(r, hours / 24), token, fetcher, 600))
         .map((it) => mapIndeedJob(it, `rule:${r.id}`)).filter((j): j is Job => !!j));
-    const domains = deps.watchlist.filter((c) => c.ats === "other").map((c) => c.slug);
-    if (s.sources.career_pages && domains.length && overBudget()) skipBudget("career_pages");
-    else if (s.sources.career_pages && domains.length) {
-      const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.careerPages, careerPagesInput(domains, s), token, fetcher, 600));
-      const mapped = (items ?? []).map((it) => mapCareerPageJob(it)).filter((j): j is Job => !!j).map((j) => ({ ...j, ruleId: "career_sites" }));
-      logs.push({ source: "career_pages", target: `${domains.length} company career sites (new jobs only)`, ok: !error, count: mapped.length, error, ms });
-      jobs.push(...mapped);
-    }
     if (s.sources.linkedin_posts) {
-      const authors = deps.connections.map((c) => c.url).filter(Boolean).slice(0, 200);
+      // Recruiters and AI, data and engineering leaders among your 1st-degree connections, best first.
+      const authors = postWatchList(deps.connections, 200).map((c) => c.url);
       // Your own connections first: their posts are warm leads.
       const runs: [string, string[]][] = [];
       if (authors.length) runs.push([`hiring posts by ${authors.length} of your 1st-degree connections, last 24h`, authors]);
@@ -185,12 +205,12 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       }
     }
   }
-  return { jobs, logs, apifyCostUsd: Math.round(apifyCost * 10000) / 10000 };
+  return { jobs, logs, apifyCostUsd: Math.round(apifyCost * 10000) / 10000, careerPages };
 }
 
 export async function runScan(deps: ScanDeps): Promise<ScanResult> {
   const now = deps.now ?? new Date();
-  const { jobs, logs, apifyCostUsd } = await collect(deps);
+  const { jobs, logs, apifyCostUsd, careerPages } = await collect(deps);
   const unique = dedupe([...jobs, ...(deps.backlog ?? [])]);
   const uniqueIds = new Set(unique.map((j) => j.id));
   // Waiting jobs (for example from alert emails) that turned out to be the same as a company job board posting.
@@ -205,11 +225,18 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
   }
   for (const l of logs) if (l.ok && ATS_SOURCES.has(l.source)) l.relevant = relevantBy.get(`${l.source}:${l.target}`) ?? 0;
   // Filters run on every unique job, so "fit your filters" is the size of the market right now, not only what is new.
-  const all = applyRules(unique, deps.settings, now);
+  let all = applyRules(unique, deps.settings, now);
+  // Careers-page jobs read from a list of links have no description or date yet: read each new one that fits, then filter again.
+  const thin = all.kept.filter((j) => j.source === "career_pages" && !j.description && !deps.seenIds.has(j.id));
+  if (thin.length) {
+    const full = new Map((await pool(thin.slice(0, 150), 6, (j) => enrichFromPage(j, deps.fetcher))).map((j) => [j.id, j]));
+    all = applyRules(unique.map((j) => full.get(j.id) ?? j), deps.settings, now);
+  }
   const isNew = (j: Job) => !deps.seenIds.has(j.id);
   const fresh = unique.filter(isNew);
   const kept = all.kept.filter(isNew);
-  const dropped = all.dropped.filter((d) => isNew(d.job));
+  // Filtered jobs already stored stay as they are; only ones never seen before are written (keeps each scan's writes small).
+  const dropped = all.dropped.filter((d) => isNew(d.job) && !deps.knownIds?.has(d.job.id));
   const droppedCounts: Record<string, number> = {};
   for (const d of dropped) droppedCounts[d.reason] = (droppedCounts[d.reason] ?? 0) + 1;
 
@@ -253,6 +280,7 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
     pending,
     filtered: [...dropped, ...duplicates],
     passedAll: all.kept.length,
+    careerPages,
     apifyCostUsd,
   };
 }

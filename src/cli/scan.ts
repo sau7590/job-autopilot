@@ -9,7 +9,11 @@ import type { SearchSettings, SourceName, WatchCompany } from "@/lib/types";
 import { runScan } from "@/agents/orchestrator";
 import { Scorer } from "@/agents/scorer";
 import { inScanWindow, windowLabel } from "@/lib/schedule";
-import { loadUsers, recordWatchlistHealth, saveScan, serviceClient } from "@/lib/store";
+import { loadUsers, pageAll, recordWatchlistHealth, refreshReferrals, saveCareerPages, saveScan, serviceClient } from "@/lib/store";
+import { claudeExtractor } from "@/agents/careerSite";
+import { classifyCompanies } from "@/agents/expand";
+import { contactsAt, networkCompanies } from "@/agents/referrals";
+import { makeClaude } from "@/lib/claude";
 
 function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
   console.log(`\n=== user ${userId} ===`);
@@ -49,7 +53,7 @@ async function printTopJobs(db: ReturnType<typeof serviceClient>, userId: string
  * DISCOVER_PER_SCAN of them (careers-page links first, then name guesses), switches the ones it finds, and re-checks the rest weekly.
  */
 async function discoverBoards(db: ReturnType<typeof serviceClient>, u: Awaited<ReturnType<typeof loadUsers>>[number]) {
-  const limit = Number(process.env.DISCOVER_PER_SCAN ?? 40);
+  const limit = Number(process.env.DISCOVER_PER_SCAN ?? 100);
   const { data } = await db.from("watchlist").select("id, name, slug, last_error").eq("user_id", u.userId).eq("ats", "other");
   const due = (data ?? []).filter((r) => !checkedRecently(r.last_error)).slice(0, limit);
   if (!due.length) return;
@@ -94,6 +98,43 @@ async function cleanQueue(db: ReturnType<typeof serviceClient>, userId: string, 
     }
     console.log(`moved ${ids.length} waiting jobs to Filtered out: ${reason}`);
   }
+}
+
+/**
+ * Grows the watchlist from your network: employers of your connections and companies you follow, judged once each by
+ * Claude (Haiku, up to EXPAND_PER_SCAN names a scan, about a cent per 150). Relevant ones join as website-only companies;
+ * board discovery and the careers-page reader take it from there.
+ */
+async function expandWatchlist(db: ReturnType<typeof serviceClient>, u: Awaited<ReturnType<typeof loadUsers>>[number]) {
+  const counts = networkCompanies(u.connections);
+  for (let i = 0; i < counts.length; i += 500) {
+    const { error } = await db.from("company_candidates").upsert(counts.slice(i, i + 500).map((c) => ({ user_id: u.userId, norm: c.norm, name: c.name, connections: c.connections })),
+      { onConflict: "user_id,norm" });
+    if (error) throw error;
+  }
+  const limit = Number(process.env.EXPAND_PER_SCAN ?? 300);
+  const todo = await pageAll<{ norm: string; name: string; connections: number; follows: boolean }>((a, b) =>
+    db.from("company_candidates").select("norm, name, connections, follows").eq("user_id", u.userId).is("judged_at", null)
+      .order("connections", { ascending: false }).order("follows", { ascending: false }).range(a, b), limit);
+  if (!todo.length) return;
+  const client = makeClaude();
+  const watched = new Set(u.watchlist.map((w) => w.name.toLowerCase()));
+  let added = 0;
+  for (let i = 0; i < Math.min(todo.length, limit); i += 150) {
+    const batch = todo.slice(i, i + 150);
+    const judged = await classifyCompanies(client, batch);
+    const now = new Date().toISOString();
+    for (const [k, j] of judged.entries()) {
+      if (!j.judged) continue;
+      await db.from("company_candidates").update({ relevant: j.relevant, domain: j.domain || null, judged_at: now }).eq("user_id", u.userId).eq("norm", batch[k].norm);
+      if (!j.relevant || !j.domain || watched.has(j.name.toLowerCase())) continue;
+      const origin = batch[k].connections ? "connections" : "follows";
+      const { error } = await db.from("watchlist").upsert({ user_id: u.userId, name: j.name, ats: "other", slug: j.domain, tracks: [], origin },
+        { onConflict: "user_id,ats,slug", ignoreDuplicates: true });
+      if (!error) { added++; watched.add(j.name.toLowerCase()); u.watchlist.push({ name: j.name, ats: "other", slug: j.domain, tracks: [] }); }
+    }
+  }
+  console.log(`network watchlist: judged ${Math.min(todo.length, limit)} employers, added ${added} to the companies we watch`);
 }
 
 /** A manual scan can be limited to some sources: linkedin, indeed, ats (company job boards and career sites), posts. */
@@ -146,6 +187,7 @@ async function main() {
     // A manual scan that includes LinkedIn or Indeed runs them now; their look-back still starts at the last run, so nothing is paid for twice.
     const lastLinkedinJobsAt = lastRan("linkedin_jobs"), lastIndeedAt = lastRan("indeed");
     const settings = limitSources(u.settings, manual ? groups : []);
+    await expandWatchlist(db, u).catch((e) => console.warn(`Network watchlist step failed: ${e.message}`));
     await discoverBoards(db, u).catch((e) => console.warn(`Board discovery failed: ${e.message}`));
     await cleanQueue(db, u.userId, u.settings).catch((e) => console.warn(`Queue cleanup failed: ${e.message}`));
     const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
@@ -155,6 +197,7 @@ async function main() {
     const result = await runScan({
       settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, knownIds: u.knownIds, backlog: u.backlog, apifySpentThisMonthUsd, scorer,
       lastLinkedinJobsAt, lastIndeedAt, forceSearch: force,
+      careerCache: u.careerCache, careerExtractor: claudeExtractor(makeClaude()), maxCareerPagesByClaude: Number(process.env.CAREER_PAGES_BY_CLAUDE ?? 15),
       apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
     });
     await saveScan(db, u.userId, result, u.settings.scoreThreshold, {
@@ -163,6 +206,9 @@ async function main() {
       llmTokens: scorer.usage,
     });
     await recordWatchlistHealth(db, u.userId, result.logs).catch((e) => console.warn(`Watchlist health not saved: ${e.message}`));
+    await saveCareerPages(db, u.userId, result.careerPages).catch((e) => console.warn(`Careers pages not remembered: ${e.message}`));
+    const refs = await refreshReferrals(db, u.userId, u.connections, contactsAt).catch((e) => { console.warn(`Referrals not refreshed: ${e.message}`); return 0; });
+    if (refs) console.log(`referral contacts updated on ${refs} jobs`);
     report(u.userId, result);
     await printTopJobs(db, u.userId).catch((e) => console.warn(`Top jobs not printed: ${e.message}`));
     if (result.scoreAttempts > 0 && result.scored.length === 0) failures.push(`user ${u.userId}: all ${result.scoreAttempts} Claude scoring calls failed`);

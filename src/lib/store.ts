@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Job, SearchSettings, WatchCompany } from "@/lib/types";
 import type { Connection } from "@/agents/referrals";
 import type { ScanResult } from "@/agents/orchestrator";
+import type { PageCache } from "@/agents/careerSite";
 import { DEFAULT_SETTINGS, WATCHLIST_FIXES } from "@/config/defaults";
 import { EVIDENCE_VALUE, strongerEvidence, type EasyApplyEvidence } from "@/lib/easyApply";
 
@@ -22,6 +23,7 @@ export interface UserContext {
   connections: Connection[];
   seenIds: Set<string>;
   knownIds: Set<string>;
+  careerCache: Map<string, PageCache>;
   backlog: Job[];
   feedback: { title: string; company: string; verdict: "good" | "bad"; note?: string }[];
 }
@@ -45,7 +47,8 @@ export async function loadUsers(db: SupabaseClient): Promise<UserContext[]> {
   for (const p of profiles ?? []) {
     const since60 = new Date(Date.now() - 60 * 864e5).toISOString();
     const [wl, conns, seen, known, fb, pend] = await Promise.all([
-      pageAll((a, b) => db.from("watchlist").select("id, name, ats, slug, tracks").eq("user_id", p.user_id).eq("enabled", true).order("id").range(a, b)),
+      pageAll<WatchCompany & { id: number; careers_url: string | null; page_hash: string | null; page_jobs: Job[] | null }>((a, b) =>
+        db.from("watchlist").select("id, name, ats, slug, tracks, careers_url, page_hash, page_jobs").eq("user_id", p.user_id).eq("enabled", true).order("id").range(a, b)),
       pageAll<{ first_name: string; last_name: string; url: string; company: string; position: string }>((a, b) =>
         db.from("connections").select("first_name, last_name, url, company, position").eq("user_id", p.user_id).order("url").range(a, b)),
       // Filtered and not-yet-scored jobs are not "seen": they are looked at again, so loosened filters take effect.
@@ -60,7 +63,8 @@ export async function loadUsers(db: SupabaseClient): Promise<UserContext[]> {
       settings: withApifyBudget({ ...DEFAULT_SETTINGS, ...(p.settings ?? {}), sources: { ...DEFAULT_SETTINGS.sources, ...(p.settings?.sources ?? {}) } }, p.settings),
       resumes: p.resumes ?? {},
       preferences: p.preferences ?? "",
-      watchlist: await healWatchlist(db, wl as (WatchCompany & { id: number })[]),
+      watchlist: await healWatchlist(db, wl.map(({ careers_url: _c, page_hash: _h, page_jobs: _j, ...w }) => w)),
+      careerCache: new Map(wl.filter((w) => w.ats === "other").map((w) => [w.slug, { careersUrl: w.careers_url, pageHash: w.page_hash, pageJobs: w.page_jobs }])),
       connections: conns.map((c) => ({ firstName: c.first_name, lastName: c.last_name, url: c.url, company: c.company, position: c.position })),
       seenIds: new Set(seen.map((r) => r.id)),
       knownIds: new Set(known.map((r) => r.id)),
@@ -263,4 +267,28 @@ export async function saveFoundJobs(db: SupabaseClient, userId: string, found: J
     if (r.error) throw new Error(r.error.message);
   }
   return kept.length;
+}
+
+/** Remembers each careers page: where it is, a fingerprint of its job links, and the jobs Claude read from it. */
+export async function saveCareerPages(db: SupabaseClient, userId: string, pages: ScanResult["careerPages"]) {
+  const now = new Date().toISOString();
+  await Promise.all(pages.map((p) => db.from("watchlist").update({
+    careers_url: p.careersUrl, page_hash: p.pageHash, page_checked_at: now,
+    ...(p.pageJobs ? { page_jobs: p.pageJobs.map((j) => ({ ...j, description: "" })) } : {}),
+  }).eq("user_id", userId).eq("ats", "other").eq("slug", p.slug)));
+}
+
+/** Puts current referral contacts on every job still in play, so connections imported later show up on older jobs. */
+export async function refreshReferrals(db: SupabaseClient, userId: string, connections: Connection[], contactsAt: (company: string, c: Connection[]) => Connection[]) {
+  if (!connections.length) return 0;
+  const rows = await pageAll<{ id: string; company: string; referral_names: string[] | null }>((a, b) =>
+    db.from("jobs").select("id, company, referral_names").eq("user_id", userId).in("status", ["new", "approved", "pending", "snoozed"]).order("id").range(a, b));
+  let changed = 0;
+  for (const r of rows) {
+    const names = contactsAt(r.company, connections).map((c) => `${c.firstName} ${c.lastName} (${c.position})`);
+    if (JSON.stringify(names) === JSON.stringify(r.referral_names ?? [])) continue;
+    await db.from("jobs").update({ referral_names: names }).eq("user_id", userId).eq("id", r.id);
+    changed++;
+  }
+  return changed;
 }
