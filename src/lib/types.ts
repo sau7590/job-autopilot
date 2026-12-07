@@ -18,6 +18,8 @@ export interface Job {
   /** ATS behind the posting, used to pick the apply strategy. */
   ats?: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "linkedin" | "other";
   easyApply?: boolean;
+  /** A LinkedIn search card said you already applied. */
+  appliedOnLinkedin?: boolean;
   /** Why easyApply is set: the evidence behind it (see src/lib/easyApply.ts). Unset means unknown. */
   easyApplySource?: EasyApplyEvidence;
 }
@@ -82,6 +84,10 @@ export interface SearchSettings {
   linkedinTitles?: string[];
   /** Places the LinkedIn search uses; empty means your Locations. */
   linkedinLocations?: string[];
+  /** Saved LinkedIn Easy Apply searches the apply helper runs one after another. */
+  easyApplySearches?: EasyApplySearch[];
+  /** Hourly applying pace for the apply helper (you still click Submit). */
+  applyPace?: ApplyPace;
   /** Fixed answers the apply helper uses for application questions (phone, work authorization, salary...). */
   applicationAnswers: Record<string, string>;
   /** sha256 of the apply helper's key (the key itself is shown once and never stored). */
@@ -108,4 +114,32 @@ export interface ScoreResult {
   seniorityFit: "under" | "match" | "over";
   workAuthFlag: boolean;
   summary: string;
+}
+
+/** One saved LinkedIn job search (a filter combination). */
+export interface EasyApplySearch {
+  id: string;
+  keywords: string;
+  /** City, state or country as LinkedIn spells it; "" for anywhere. */
+  location: string;
+  /** Miles around the location (LinkedIn offers 5, 10, 25, 50, 100). */
+  distance: number;
+  /** "" any, "1" on-site, "2" remote, "3" hybrid (LinkedIn's f_WT). */
+  workplace: "" | "1" | "2" | "3";
+  /** LinkedIn's f_JT codes: F full-time, C contract, P part-time, T temporary. Empty = any. */
+  jobTypes: string[];
+  /** LinkedIn's f_E codes: 4 mid-senior, 5 director, 6 executive. Empty = any. */
+  experience: string[];
+  postedWithinHours: number;
+  /** Off to keep the search without running it. */
+  enabled: boolean;
+}
+
+export interface ApplyPace {
+  enabled: boolean;
+  minPerHour: number;
+  maxPerHour: number;
+  /** Local hours, in scanTimeZone: apply from startHour up to (not including) endHour. */
+  startHour: number;
+  endHour: number;
 }

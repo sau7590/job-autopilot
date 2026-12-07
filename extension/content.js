@@ -5,7 +5,7 @@
   window.__jah = true;
 
   const api = (path, opts = {}) => chrome.runtime.sendMessage({ type: "api", path, ...opts });
-  const state = { jobId: "", reported: "", kind: "", saving: false, stop: false, info: null, sawDialog: false, filledSteps: new WeakSet(), lastStepKey: "", applied: new Set(), busy: false, minimized: false };
+  const state = { jobId: "", reported: "", kind: "", saving: false, stop: false, run: null, pace: null, info: null, sawDialog: false, filledSteps: new WeakSet(), lastStepKey: "", applied: new Set(), busy: false, minimized: false };
 
   // ---------- panel ----------
   const panel = document.createElement("div");
@@ -24,7 +24,8 @@
       ${!state.jobId ? `<div class="muted">Open a job to start.</div>` :
         job ? `<div><b>${esc(job.title)}</b> at ${esc(job.company)}</div><div class="muted">Score ${esc(job.score ?? "–")} ${esc(job.grade ?? "")} · ${esc(job.status)}${job.tailored ? " · tailored resume ready" : ""}</div>`
             : `<div class="muted">This job isn't in your Jobs list yet. The helper can still fill it from your saved answers and resume.</div>`}
-      ${state.kind === "easy" ? `<div class="ok">Easy Apply job: click Easy Apply and the helper fills each page.</div>` : state.kind === "external" ? `<div class="warn">Not Easy Apply: this job applies on the company's own site, so the helper can't fill it. The app now knows; press Next approved job.</div>` : ""}
+      ${state.kind === "easy" ? `<div class="ok">Easy Apply job: click Easy Apply and the helper fills each page.</div>` : state.kind === "applied" ? `<div class="ok">You already applied to this job; it's marked applied in Job Autopilot.</div>` : state.kind === "external" ? `<div class="warn">Not Easy Apply: this job applies on the company's own site, so the helper can't fill it. The app now knows; press Next approved job.</div>` : ""}
+      ${state.pace ? `<div class="muted">${esc(state.pace.message)}</div>` : ""}
       ${i ? `<div class="muted">Applied today: ${i.appliedToday} of ${i.dailyCap}${i.savedAnswers < 6 ? ` · <span class="warn">add your saved answers in Settings</span>` : ""}</div>` : ""}
       ${i && i.appliedToday >= i.dailyCap ? `<div class="warn">You've reached your daily cap. You can change it in Settings.</div>` : ""}
       ${isSearch() ? searchBlock() : ""}
@@ -38,7 +39,8 @@
     panel.querySelector("#jah-next").onclick = nextJob;
     panel.querySelector("#jah-save")?.addEventListener("click", () => savePages(false));
     panel.querySelector("#jah-saveall")?.addEventListener("click", () => savePages(true));
-    panel.querySelector("#jah-stop")?.addEventListener("click", () => { state.stop = true; say("Stopping after this page…"); });
+    panel.querySelector("#jah-stop")?.addEventListener("click", async () => { state.stop = true; await setRun(null); say("Stopping after this page…"); });
+    panel.querySelector("#jah-runall")?.addEventListener("click", startRun);
   }
   const say = (s) => { status = s; const el = panel.querySelector("#jah-status"); if (el) el.textContent = s; };
 
@@ -215,6 +217,9 @@
   function applyButton() {
     const btns = deepAll("button, a").filter((b) => visible(b) && !b.closest("li, .job-card-container, [data-job-id], [componentkey^=\"job-card\"], #jah-panel"));
     const label = (b) => `${text(b)} ${b.getAttribute("aria-label") || ""}`.trim();
+    // Already applied: the job's top card says "Applied 3 days ago" (cards in the results list are skipped).
+    const inList = (el) => el.closest("li, .job-card-container, [data-job-id], [componentkey^=\"job-card\"], #jah-panel");
+    if (deepAll("span, p, div, a").some((el) => el.childElementCount <= 2 && /^(applied \d+ (second|minute|hour|day|week|month)s? ago|application submitted\b.*)$/i.test(text(el)) && visible(el) && !inList(el))) return "applied";
     if (btns.some((b) => /^easy apply\b/i.test(text(b)) || /^easy apply to\b/i.test(b.getAttribute("aria-label") || ""))) return "easy";
     if (btns.some((b) => /on company website/i.test(b.getAttribute("aria-label") || "") || (/^apply$/i.test(text(b)) && /jobs-apply-button|apply/i.test(b.className + " " + label(b))))) return "external";
     return "";
@@ -230,7 +235,8 @@
     // Wait a moment for the description to render, then send it along (jobs saved from a search have none yet).
     await sleep(1200);
     const desc = text(deepAll(".jobs-description__content, .jobs-description, #job-details, [data-testid='expandable-text-box']")[0]);
-    await api("/api/helper/seen", { method: "POST", body: { linkedinId: id, easyApply: kind === "easy", description: desc.slice(0, 20000) } });
+    await api("/api/helper/seen", { method: "POST", body: kind === "applied" ? { linkedinId: id, applied: true, description: desc.slice(0, 20000) } : { linkedinId: id, easyApply: kind === "easy", description: desc.slice(0, 20000) } });
+    if (kind === "applied") { state.applied.add(id); loadInfo(); }
   }
 
   // ---------- saving a search's results to the app ----------
@@ -252,7 +258,9 @@
     return `<div style="margin:6px 0;padding:6px 0;border-top:1px solid #e5e7eb">
       <div><b>Save this search to Job Autopilot</b></div>
       <div class="muted">${n} saved${t ? ` of ${t.n}${t.plus ? "+" : ""} results` : ""} from this search.</div>
-      ${state.saving ? `<button class="sec" id="jah-stop">Stop</button>` : `<button id="jah-saveall">Save all pages</button> <button class="sec" id="jah-save">Save this page</button>`}
+      ${state.run ? `<div class="muted">Saved search ${state.run.i + 1} of ${state.run.searches.length}: ${esc(state.run.searches[state.run.i]?.label)}</div>` : ""}
+      ${state.saving ? `<button class="sec" id="jah-stop">Stop</button>` : `<button id="jah-saveall">Save all pages</button> <button class="sec" id="jah-save">Save this page</button>
+        <div style="margin-top:4px"><button class="sec" id="jah-runall">Run all my saved searches</button></div>`}
     </div>`;
   }
 
@@ -292,6 +300,42 @@
     if (!r.ok) { say(`Couldn't save: ${r.error}`); return -1; }
     addSaved(r.data.saved);
     return r.data.saved.length;
+  }
+
+  // ---------- running every saved search ----------
+  // The run's state lives in the extension's storage, so it survives LinkedIn loading each new search page.
+  const getRun = () => new Promise((r) => chrome.storage.local.get({ jahRun: null }, (x) => r(x.jahRun)));
+  const setRun = (run) => new Promise((r) => chrome.storage.local.set({ jahRun: run }, r));
+
+  async function startRun() {
+    const r = await api("/api/helper/searches");
+    if (!r.ok) return say(`Couldn't load your saved searches: ${r.error}`);
+    if (!r.data.searches.length) return say("No saved searches yet. Add them on the Easy Apply page in Job Autopilot.");
+    await setRun({ searches: r.data.searches, i: 0, saved: [], arriving: true, startedAt: Date.now() });
+    say(`Running ${r.data.searches.length} saved searches. Opening the first…`);
+    location.href = r.data.searches[0].url;
+  }
+
+  async function resumeRun() {
+    const run = await getRun();
+    if (!run || !run.arriving || !isSearch() || state.saving) return;
+    if (Date.now() - run.startedAt > 3 * 3600e3) { await setRun(null); return; } // a run left over from hours ago
+    run.arriving = false; await setRun(run);
+    state.run = run; render();
+    await humanPause(2500, 4000);
+    await savePages(true);
+    const after = await getRun();
+    if (!after) { say("Stopped."); state.run = null; render(); return; } // Stop pressed
+    after.saved = [...new Set([...after.saved, ...savedIds()])];
+    after.i += 1;
+    if (after.i >= after.searches.length || state.stop) {
+      await setRun(null); state.run = null; render();
+      return say(`All ${after.searches.length} searches done: ${after.saved.length} different jobs saved. Score and approve them on the Easy Apply page.`);
+    }
+    after.arriving = true; await setRun(after);
+    say(`Search ${after.i} of ${after.searches.length} done (${after.saved.length} jobs so far). Next search in a few seconds…`);
+    await humanPause(4000, 8000);
+    location.href = after.searches[after.i].url;
   }
 
   async function savePages(all) {
@@ -334,7 +378,9 @@
   async function nextJob() {
     const r = await api(`/api/helper/next?skip=${encodeURIComponent([...state.applied].map((i) => `linkedin_jobs:${i}`).join(","))}`);
     if (!r.ok) return say(r.error);
-    if (!r.data.next) return say("No approved LinkedIn jobs left. Approve more in Jobs.");
+    state.pace = r.data.pace;
+    if (r.data.hold) { render(); return say(r.data.hold); }
+    if (!r.data.next) return say("No approved LinkedIn jobs left. Approve more on the Easy Apply page.");
     location.href = r.data.next.url;
   }
 
@@ -360,4 +406,8 @@
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(tick, 600); }).observe(document.body, { childList: true, subtree: true });
   setInterval(tick, 2500); // shadow-root and dialog changes don't always reach the observer
   tick();
+  setTimeout(resumeRun, 1500);
+  // Started from the Easy Apply page's "Run all my saved searches" link.
+  if (/[?&#]jah=run-all\b/.test(location.href + document.referrer) && !sessionStorage.getItem("jah-run-started"))
+    setTimeout(() => getRun().then((r) => { if (!r) { sessionStorage.setItem("jah-run-started", "1"); startRun(); } }), 2000);
 })();

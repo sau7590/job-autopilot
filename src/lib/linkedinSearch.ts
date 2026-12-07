@@ -1,4 +1,4 @@
-import type { SearchSettings } from "./types";
+import type { EasyApplySearch, SearchSettings } from "./types";
 
 /** Dallas-Fort Worth suburbs: one metro search with a radius covers them all. */
 const DFW = /^(dallas|plano|irving|frisco|fort worth|richardson|addison|westlake|las colinas|arlington|carrollton|allen|mckinney|grapevine|southlake|coppell|denton)\b/i;
@@ -58,4 +58,39 @@ export function placeMatches(job: { location: string | null; remote: boolean | n
   const own = (s.linkedinLocations ?? []).map((l) => l.trim()).filter(Boolean);
   return (own.length ? own : s.locations).some((p) => loc.includes(p.toLowerCase().trim())) ||
     (linkedinPlaces(s).includes(DFW_METRO) && (DFW.test(loc) || /dallas-fort worth/.test(loc)));
+}
+
+/** The LinkedIn URL for one saved search, always limited to Easy Apply. */
+export function easyApplySearchUrl(x: EasyApplySearch): string {
+  const p = new URLSearchParams({ keywords: x.keywords.trim() });
+  if (x.location.trim()) p.set("location", x.location.trim());
+  if (x.location.trim() && x.distance) p.set("distance", String(x.distance));
+  p.set("f_AL", "true");
+  if (x.postedWithinHours) p.set("f_TPR", `r${Math.round(x.postedWithinHours * 3600)}`);
+  if (x.workplace) p.set("f_WT", x.workplace);
+  if (x.jobTypes.length) p.set("f_JT", x.jobTypes.join(","));
+  if (x.experience.length) p.set("f_E", x.experience.join(","));
+  return `https://www.linkedin.com/jobs/search/?${p.toString().replace(/\+/g, "%20")}`;
+}
+
+/** Plain-words label, e.g. "Forward Deployed Engineer · Plano, TX (50 mi) · past week · full-time". */
+export function easyApplySearchLabel(x: EasyApplySearch): string {
+  const age = x.postedWithinHours <= 24 ? "past 24 hours" : x.postedWithinHours <= 72 ? "past 3 days" : x.postedWithinHours <= 168 ? "past week" : "past month";
+  const types: Record<string, string> = { F: "full-time", C: "contract", P: "part-time", T: "temporary" };
+  const wt: Record<string, string> = { "1": "on-site", "2": "remote", "3": "hybrid" };
+  return [x.keywords, x.location ? `${x.location}${x.distance ? ` (${x.distance} mi)` : ""}` : "anywhere", wt[x.workplace], age, x.jobTypes.map((t) => types[t] ?? t).join("/")]
+    .filter(Boolean).join(" · ");
+}
+
+/** Every title against every place, plus remote: a starting set of saved searches. */
+export function searchesFromTitles(s: S, base: Partial<EasyApplySearch> = {}): EasyApplySearch[] {
+  const out: EasyApplySearch[] = [];
+  const mk = (keywords: string, location: string, workplace: EasyApplySearch["workplace"], distance: number): EasyApplySearch => ({
+    id: Math.random().toString(36).slice(2, 10), keywords, location, distance, workplace, jobTypes: ["F"], experience: [], postedWithinHours: 168, enabled: true, ...base,
+  });
+  for (const t of linkedinTitles(s)) {
+    for (const place of linkedinPlaces(s)) out.push(mk(t, place === DFW_METRO ? "Plano, TX" : place, "", place === DFW_METRO ? 50 : 25));
+    if (s.allowRemote) out.push(mk(t, s.remoteCountry, "2", 0));
+  }
+  return out;
 }

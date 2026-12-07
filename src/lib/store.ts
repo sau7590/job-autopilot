@@ -176,6 +176,26 @@ export async function recordEasyApply(db: SupabaseClient, userId: string, items:
   }
 }
 
+/**
+ * Marks jobs as applied (LinkedIn showed "Applied" on the card or the job page) and records an application for each one
+ * that has none, so they never come back into the review or apply queues.
+ */
+export async function markAppliedJobs(db: SupabaseClient, userId: string, ids: string[], note: string): Promise<number> {
+  if (!ids.length) return 0;
+  const { data: rows } = await db.from("jobs").select("id, company, title, track, status").eq("user_id", userId).in("id", ids);
+  const todo = (rows ?? []).filter((r) => r.status !== "applied");
+  if (!todo.length) return 0;
+  const now = new Date().toISOString();
+  const { data: apps } = await db.from("applications").select("job_id").eq("user_id", userId).in("job_id", todo.map((r) => r.id));
+  const have = new Set((apps ?? []).map((a) => a.job_id));
+  const fresh = todo.filter((r) => !have.has(r.id));
+  if (fresh.length) await db.from("applications").insert(fresh.map((r) => ({
+    user_id: userId, job_id: r.id, company: r.company, title: r.title, method: "manual", resume_version: r.track, applied_at: now, next_step: note,
+  })));
+  await db.from("jobs").update({ status: "applied", status_at: now }).eq("user_id", userId).in("id", todo.map((r) => r.id));
+  return todo.length;
+}
+
 /** Jobs you saved yourself from a search page come back from Filtered out to Awaiting score: your search picked them. */
 export async function reviveFiltered(db: SupabaseClient, userId: string, jobs: Job[]) {
   const ids = jobs.filter((j) => j.easyApplySource === "search_card").map((j) => j.id);
@@ -203,6 +223,7 @@ export async function saveFoundJobs(db: SupabaseClient, userId: string, jobs: Jo
   const { error } = await db.from("jobs").upsert(rows, { onConflict: "user_id,id", ignoreDuplicates: true });
   await recordEasyApply(db, userId, evidenceOf(jobs));
   if (!error) await reviveFiltered(db, userId, jobs);
+  if (!error) await markAppliedJobs(db, userId, jobs.filter((j) => j.appliedOnLinkedin).map((j) => j.id), "LinkedIn shows you applied (seen on a search page).");
   if (error) {
     // Before migration 004 there is no pending/filtered status: show the matching jobs unscored in To review instead.
     const fallback = kept.map((j) => ({ ...jobRow(userId, j), status: "new", status_at: now, summary: unscoredNote }));

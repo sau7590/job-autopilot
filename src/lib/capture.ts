@@ -38,6 +38,8 @@ export function jobsFromCapture(p: CapturePayload): Job[] {
     const badge = linkedin && (c.lines ?? []).some((l) => /^easy apply$/i.test(String(l).trim()));
     const filtered = linkedin && /[?&]f_AL=true\b/.test(p.page);
     const easyApplySource = badge ? "search_card" as const : filtered ? "search_filter" as const : undefined;
+    // LinkedIn puts "Applied" on cards of jobs you already applied to.
+    const appliedOnLinkedin = linkedin && (c.lines ?? []).some((l) => /^applied(\s+\d+\s+\w+\s+ago)?$/i.test(String(l).trim()));
     out.set(key, {
       id: key,
       source: linkedin ? "linkedin_jobs" : "manual",
@@ -49,6 +51,7 @@ export function jobsFromCapture(p: CapturePayload): Job[] {
       ...(postedFromLines(c.lines ?? []) ? { postedAt: postedFromLines(c.lines ?? []) } : {}),
       url: linkedin ? `https://www.linkedin.com/jobs/view/${id}/` : c.url,
       ...(easyApplySource ? { easyApply: true, easyApplySource, ats: "linkedin" as const } : {}),
+      ...(appliedOnLinkedin ? { appliedOnLinkedin: true } : {}),
       description: description || `Saved from a job search page you had open (${title} at ${company}, ${location || "no location"}).`,
     });
   }

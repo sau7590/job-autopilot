@@ -7,8 +7,9 @@ import { ago } from "@/ui/Shell";
 import { ListEditor } from "@/ui/ListEditor";
 import { DEFAULT_SETTINGS } from "@/config/defaults";
 import { EASY_APPLY_RULE, STATUS_LABEL, easyApplyStatus, evidenceText, type EasyApplyStatus } from "@/lib/easyApply";
-import { linkedinSearches, linkedinTitles, placeMatches, titleMatches } from "@/lib/linkedinSearch";
-import type { SearchSettings } from "@/lib/types";
+import { easyApplySearchLabel, easyApplySearchUrl, linkedinSearches, linkedinTitles, placeMatches, searchesFromTitles, titleMatches } from "@/lib/linkedinSearch";
+import { DEFAULT_PACE } from "@/lib/pace";
+import type { ApplyPace, EasyApplySearch, SearchSettings } from "@/lib/types";
 import type { Tailored } from "@/agents/tailor";
 
 type J = {
@@ -26,6 +27,7 @@ const STEPS = [
 ] as const;
 const HOURS = [[6, "6 hours"], [12, "12 hours"], [24, "24 hours"], [48, "2 days"], [72, "3 days"], [168, "week"]] as const;
 const BADGE: Record<EasyApplyStatus, string> = { confirmed: "grade-A", likely: "grade-B", unknown: "grade-C", external: "grade-F", not_linkedin: "" };
+const hourLabel = (h: number) => (h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h === 12 ? "12 PM" : `${h - 12} PM`);
 const linkedinUrl = (j: J) => `https://www.linkedin.com/jobs/view/${j.id.split(":")[1]}/`;
 
 /**
@@ -75,16 +77,27 @@ export default function EasyApply() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all, matchSearch, s]);
 
-  const saveSearch = async () => {
-    const p = prof.data as { user_id: string; settings?: Partial<SearchSettings> } | null;
-    if (!p || !s) return;
-    const patch = { linkedinTitles: s.linkedinTitles ?? [], linkedinLocations: s.linkedinLocations ?? [], linkedinPostedWithinHours: s.linkedinPostedWithinHours, linkedinEasyApplyOnly: s.linkedinEasyApplyOnly };
-    // Re-read so a save here never undoes changes made in Settings meanwhile.
+  /** Saves only these settings; re-reads first so a save here never undoes changes made in Settings meanwhile. */
+  const savePatch = async (patch: Partial<SearchSettings>, done: string) => {
+    const p = prof.data as { user_id: string } | null;
+    if (!p) return false;
     const { data } = await supabase().from("profiles").select("settings").eq("user_id", p.user_id).single();
     const { error } = await supabase().from("profiles").update({ settings: { ...(data?.settings ?? {}), ...patch } }).eq("user_id", p.user_id);
-    setMsg(error ? `Could not save: ${error.message}` : "Saved. The next daily LinkedIn search uses these.");
-    if (!error) setDirty(false);
+    setMsg(error ? `Could not save: ${error.message}` : done);
+    return !error;
   };
+  const saveSearch = async () => {
+    if (!s) return;
+    if (await savePatch({ linkedinTitles: s.linkedinTitles ?? [], linkedinLocations: s.linkedinLocations ?? [], linkedinPostedWithinHours: s.linkedinPostedWithinHours, linkedinEasyApplyOnly: s.linkedinEasyApplyOnly },
+      "Saved. The next daily LinkedIn search uses these.")) setDirty(false);
+  };
+  const [searchesDirty, setSearchesDirty] = useState(false);
+  const saved = s?.easyApplySearches ?? [];
+  const setSearches = (list: EasyApplySearch[]) => { setS((x) => (x ? { ...x, easyApplySearches: list } : x)); setSearchesDirty(true); };
+  const editSearch = (id: string, patch: Partial<EasyApplySearch>) => setSearches(saved.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const pace: ApplyPace = { ...DEFAULT_PACE, ...(s?.applyPace ?? {}) };
+  const [paceDirty, setPaceDirty] = useState(false);
+  const editPace = (patch: Partial<ApplyPace>) => { setS((x) => (x ? { ...x, applyPace: { ...pace, ...patch } } : x)); setPaceDirty(true); };
 
   const act = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label);
@@ -98,7 +111,8 @@ export default function EasyApply() {
   const download = (j: J) => act("Building your tailored resume…", () => apiDownload(`/api/resume/tailored?jobIds=${encodeURIComponent(j.id)}`, "resume.docx"));
   const startHelper = async () => {
     try {
-      const r = await apiGet<{ remaining: number; next: { url: string; title: string; company: string } | null }>("/api/helper/next");
+      const r = await apiGet<{ remaining: number; hold: string; next: { url: string; title: string; company: string } | null }>("/api/helper/next");
+      if (r.hold) return setMsg(r.hold);
       if (!r.next) return setMsg("Nothing is ready to apply yet. Approve jobs in step 1 first.");
       setMsg(`${r.remaining} ready. Opening ${r.next.title} at ${r.next.company} on LinkedIn…`);
       window.open(r.next.url, "_blank");
@@ -160,6 +174,63 @@ export default function EasyApply() {
             <ul className="small">{EASY_APPLY_RULE.map((r) => <li key={r}>{r}</li>)}</ul>
           </details>
         </div>
+      </div>
+
+      <div className="card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h3 style={{ margin: 0 }}>Saved searches ({saved.filter((x) => x.enabled).length} on)</h3>
+          <div className="row">
+            <button onClick={() => setSearches([...saved, { id: Math.random().toString(36).slice(2, 10), keywords: "", location: "Plano, TX", distance: 50, workplace: "", jobTypes: ["F"], experience: [], postedWithinHours: 168, enabled: true }])}>+ Add a search</button>
+            {s && <button onClick={() => {
+              const have = new Set(saved.map((x) => `${x.keywords.toLowerCase()}|${x.location.toLowerCase()}|${x.workplace}`));
+              setSearches([...saved, ...searchesFromTitles(s).filter((x) => !have.has(`${x.keywords.toLowerCase()}|${x.location.toLowerCase()}|${x.workplace}`))]);
+            }}>Add one per title and place</button>}
+            <button className="primary" disabled={!searchesDirty} onClick={async () => { if (await savePatch({ easyApplySearches: saved }, "Saved searches saved.")) setSearchesDirty(false); }}>Save searches</button>
+            <a className="btn" href="https://www.linkedin.com/jobs/?jah=run-all" target="_blank" rel="noreferrer" title="Opens LinkedIn; the helper runs every saved search that is on, saving all pages of each">Run all on LinkedIn ↗</a>
+          </div>
+        </div>
+        <p className="small muted">Each search is one filter combination, always limited to Easy Apply. <b>Run all on LinkedIn</b> makes the helper open each search in turn and save every page of results
+          (a few seconds per page). A job found by several searches is saved once, and jobs LinkedIn marks as Applied go straight to Applied. Save your changes before running.</p>
+        {saved.length === 0 && <p className="muted small">No saved searches yet. Add one, or press <b>Add one per title and place</b>.</p>}
+        {saved.length > 0 && (
+          <div className="table-wrap"><table className="jobs">
+            <thead><tr><th>On</th><th>Keywords</th><th>Place</th><th>Miles</th><th>Workplace</th><th>Posted</th><th>Type</th><th>Level</th><th></th></tr></thead>
+            <tbody>{saved.map((x) => (
+              <tr key={x.id} title={easyApplySearchLabel(x)}>
+                <td><input type="checkbox" checked={x.enabled} onChange={(e) => editSearch(x.id, { enabled: e.target.checked })} /></td>
+                <td><input value={x.keywords} placeholder="e.g. Forward Deployed Engineer" onChange={(e) => editSearch(x.id, { keywords: e.target.value })} /></td>
+                <td><input value={x.location} placeholder="anywhere" onChange={(e) => editSearch(x.id, { location: e.target.value })} /></td>
+                <td><select value={x.distance} onChange={(e) => editSearch(x.id, { distance: Number(e.target.value) })}>{[0, 5, 10, 25, 50, 100].map((d) => <option key={d} value={d}>{d || "–"}</option>)}</select></td>
+                <td><select value={x.workplace} onChange={(e) => editSearch(x.id, { workplace: e.target.value as EasyApplySearch["workplace"] })}>
+                  <option value="">Any</option><option value="1">On-site</option><option value="2">Remote</option><option value="3">Hybrid</option></select></td>
+                <td><select value={x.postedWithinHours} onChange={(e) => editSearch(x.id, { postedWithinHours: Number(e.target.value) })}>
+                  {[[24, "24 hours"], [72, "3 days"], [168, "Week"], [720, "Month"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></td>
+                <td className="small">{[["F", "Full"], ["C", "Contract"]].map(([k, l]) => (
+                  <label key={k} className="check"><input type="checkbox" checked={x.jobTypes.includes(k)} onChange={(e) => editSearch(x.id, { jobTypes: e.target.checked ? [...x.jobTypes, k] : x.jobTypes.filter((t) => t !== k) })} /> {l}</label>))}</td>
+                <td className="small">{[["4", "Senior"], ["5", "Director"], ["6", "Exec"]].map(([k, l]) => (
+                  <label key={k} className="check"><input type="checkbox" checked={x.experience.includes(k)} onChange={(e) => editSearch(x.id, { experience: e.target.checked ? [...x.experience, k] : x.experience.filter((t) => t !== k) })} /> {l}</label>))}</td>
+                <td><div className="row" style={{ flexWrap: "nowrap" }}>
+                  <a href={easyApplySearchUrl(x)} target="_blank" rel="noreferrer">Open ↗</a>
+                  <button className="link-inline" onClick={() => setSearches(saved.filter((y) => y.id !== x.id))}>Remove</button></div></td>
+              </tr>))}</tbody>
+          </table></div>
+        )}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Hourly pace</h3>
+        <label className="row"><input type="checkbox" checked={pace.enabled} onChange={(e) => editPace({ enabled: e.target.checked })} /> Pace my applications</label>
+        <div className="row small">
+          <span>Between</span><input type="number" style={{ width: 60 }} value={pace.minPerHour} onChange={(e) => editPace({ minPerHour: Number(e.target.value) })} />
+          <span>and</span><input type="number" style={{ width: 60 }} value={pace.maxPerHour} onChange={(e) => editPace({ maxPerHour: Number(e.target.value) })} />
+          <span>an hour, from</span><select value={pace.startHour} onChange={(e) => editPace({ startHour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select>
+          <span>to</span><select value={pace.endHour} onChange={(e) => editPace({ endHour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}</select>
+          <span>(your time zone in Settings). Daily cap:</span>
+          <input type="number" style={{ width: 70 }} value={s?.dailyApplyCap ?? 25} onChange={(e) => { setS((x) => (x ? { ...x, dailyApplyCap: Number(e.target.value) } : x)); setPaceDirty(true); }} />
+          <button className="primary" disabled={!paceDirty} onClick={async () => { if (await savePatch({ applyPace: pace, dailyApplyCap: s?.dailyApplyCap ?? 25 }, "Pace saved.")) setPaceDirty(false); }}>Save pace</button>
+        </div>
+        <p className="small muted">Each hour gets its own number between your two limits. When a batch opens, the helper shows a Chrome notification; click it and the best ready job opens on LinkedIn.
+          The helper fills each form and you click Submit. Once the hour&apos;s number is reached, <b>Next approved job</b> waits for the next hour.</p>
       </div>
 
       <div className="tabs">
