@@ -22,8 +22,11 @@ export async function GET(req: Request) {
   try {
     const userId = await requireUserOrHelper(req);
     const db = serviceClient();
-    const { auto, tz } = await load(db, userId);
+    const { settings, auto, tz } = await load(db, userId);
     const now = new Date();
+    // The helper checks in every 2 minutes while Chrome is open; remember when, so the page can show whether it's running.
+    if (req.headers.get("x-helper-key") && (!auto.helperSeenAt || now.getTime() - new Date(auto.helperSeenAt).getTime() > 60e3))
+      await db.from("profiles").update({ settings: { ...settings, autoApply: { ...auto, helperSeenAt: now.toISOString() } } }).eq("user_id", userId);
     const target = dailyTarget(auto, now, tz);
     const [{ count: doneToday }, { data: tried }] = await Promise.all([
       db.from("auto_apply_log").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("outcome", "submitted").gte("at", localDayStart(now, tz).toISOString()),
@@ -37,11 +40,15 @@ export async function GET(req: Request) {
     const queue = (jobs ?? []).filter((j) => !triedIds.has(j.id));
     const left = Math.max(0, target - (doneToday ?? 0));
     const within = inHours(auto, now, tz);
-    const reason = !auto.enabled ? "Auto-apply is off." : auto.pausedReason ? `Paused: ${auto.pausedReason}` : !within ? "Outside your auto-apply hours."
+    const { data: current } = await db.from("auto_apply_log").select("job_id, title, company, at").eq("user_id", userId).eq("outcome", "in_progress")
+      .gte("at", new Date(now.getTime() - 11 * 60e3).toISOString()).order("at", { ascending: false }).limit(1).maybeSingle();
+    const reason = !auto.enabled ? "Auto-apply is off." : auto.pausedReason ? `Paused: ${auto.pausedReason}`
+      : auto.startHour === auto.endHour ? "Your start and end hours are the same, so there are no hours to apply in. Pick an end hour after the start hour."
+      : !within ? "Outside your auto-apply hours."
       : !left ? `Today's ${target} are done.` : !queue.length ? "No approved Easy Apply jobs waiting." : "";
     const next = !reason ? queue[0] : null;
     return cors(Response.json({
-      enabled: auto.enabled, paused: auto.pausedReason ?? null, inHours: within, target, doneToday: doneToday ?? 0, queued: queue.length, reason,
+      enabled: auto.enabled, paused: auto.pausedReason ?? null, inHours: within, helperSeenAt: auto.helperSeenAt ?? null, current: current ?? null, target, doneToday: doneToday ?? 0, queued: queue.length, reason,
       gapMinutes: within && left ? nextGapMinutes(left, hoursLeft(auto, now, tz)) : null,
       next: next ? { id: next.id, title: next.title, company: next.company, score: next.score, url: `https://www.linkedin.com/jobs/view/${next.id.split(":")[1]}/` } : null,
     }));
@@ -66,14 +73,24 @@ export async function POST(req: Request) {
       await db.from("profiles").update({ settings: { ...settings, autoApply: next } }).eq("user_id", userId);
       return cors(Response.json({ ok: true }));
     }
+    if (b.action === "start") {
+      const sid = String(b.linkedinId ?? "").replace(/\D/g, "");
+      if (!sid) return cors(new Response("linkedinId is required", { status: 400 }));
+      await db.from("auto_apply_log").insert({ user_id: userId, job_id: `linkedin_jobs:${sid}`, title: b.title ?? null, company: b.company ?? null, outcome: "in_progress" });
+      return cors(Response.json({ ok: true }));
+    }
     const id = String(b.linkedinId ?? "").replace(/\D/g, "");
     const outcomes = ["submitted", "needs_you", "external", "applied_before", "paused", "error"];
     if (!id || !outcomes.includes(String(b.outcome))) return cors(new Response("linkedinId and a known outcome are required", { status: 400 }));
     const jobId = `linkedin_jobs:${id}`;
     const { data: job } = await db.from("jobs").select("id, title, company, track, tailored, status").eq("user_id", userId).eq("id", jobId).maybeSingle();
     const answers = (b.answers ?? []).slice(0, 80).map((a) => ({ question: String(a.question).slice(0, 300), answer: String(a.answer).slice(0, 1000) }));
-    await db.from("auto_apply_log").insert({ user_id: userId, job_id: jobId, title: job?.title ?? b.title ?? null, company: job?.company ?? b.company ?? null,
-      outcome: b.outcome, detail: String(b.detail ?? "").slice(0, 1000) || null, answers: answers.length ? answers : null });
+    const entry = { title: job?.title ?? b.title ?? null, company: job?.company ?? b.company ?? null,
+      outcome: b.outcome, detail: String(b.detail ?? "").slice(0, 1000) || null, answers: answers.length ? answers : null, at: new Date().toISOString() };
+    // Finish the "applying now" row for this job if there is one; otherwise add a row.
+    const { data: open } = await db.from("auto_apply_log").select("id").eq("user_id", userId).eq("job_id", jobId).eq("outcome", "in_progress").order("at", { ascending: false }).limit(1).maybeSingle();
+    if (open) await db.from("auto_apply_log").update(entry).eq("id", open.id);
+    else await db.from("auto_apply_log").insert({ user_id: userId, job_id: jobId, ...entry });
     const now = new Date().toISOString();
     if (b.outcome === "submitted" && job) {
       const { data: existing } = await db.from("applications").select("id").eq("user_id", userId).eq("job_id", jobId).limit(1);

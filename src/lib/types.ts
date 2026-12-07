@@ -159,4 +159,6 @@ export interface AutoApply {
   /** Set when the helper paused itself (LinkedIn warning, captcha, limit) or you pressed stop. Cleared when you resume. */
   pausedReason?: string;
   pausedAt?: string;
+  /** Last time the helper checked in (every 2 minutes while Chrome is open with auto-apply on or off). */
+  helperSeenAt?: string;
 }

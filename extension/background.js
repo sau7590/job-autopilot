@@ -71,8 +71,10 @@ async function autoTick() {
   const r = await call({ path: "/api/helper/auto" }).catch(() => null);
   if (!r?.ok || !r.data.enabled || r.data.paused) return;
   if (!r.data.next) { await store({ autoNextAt: Date.now() + 15 * 60e3 }); return; }
+  const linkedinId = r.data.next.id.split(":")[1];
+  await call({ path: "/api/helper/auto", method: "POST", body: { action: "start", linkedinId, title: r.data.next.title, company: r.data.next.company } }).catch(() => null);
   const tab = await chrome.tabs.create({ url: r.data.next.url, active: false });
-  await store({ autoTask: { tabId: tab.id, linkedinId: r.data.next.id.split(":")[1], title: r.data.next.title, company: r.data.next.company, startedAt: Date.now() } });
+  await store({ autoTask: { tabId: tab.id, linkedinId, title: r.data.next.title, company: r.data.next.company, startedAt: Date.now() } });
 }
 
 async function autoDone(msg, tabId) {

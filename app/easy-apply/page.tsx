@@ -28,8 +28,44 @@ const STEPS = [
 ] as const;
 const HOURS = [[6, "6 hours"], [12, "12 hours"], [24, "24 hours"], [48, "2 days"], [72, "3 days"], [168, "week"]] as const;
 const BADGE: Record<EasyApplyStatus, string> = { confirmed: "grade-A", likely: "grade-B", unknown: "grade-C", external: "grade-F", not_linkedin: "" };
+type AutoStatus = { enabled: boolean; paused: string | null; target: number; doneToday: number; queued: number; reason: string; inHours: boolean;
+  helperSeenAt: string | null; current: { job_id: string; title: string | null; company: string | null; at: string } | null };
+type Recent = { id: number; job_id: string; title: string; company: string; applied_at: string; method: string; confirmed_at: string | null };
+const METHOD: Record<string, string> = { auto_submit: "Auto-apply", helper_fill: "You, with the helper", manual: "Marked by you or seen on LinkedIn", assisted: "You", email_detected: "Found from a confirmation email" };
+
+/** What is happening right now: is the helper running, is it applying, and what went in today. */
+function LiveView({ st, recent, log }: { st: AutoStatus | null; recent: Recent[]; log: Log[] }) {
+  const seenMin = st?.helperSeenAt ? (Date.now() - new Date(st.helperSeenAt).getTime()) / 6e4 : null;
+  const helper = seenMin === null ? "The helper hasn't checked in yet. Update it to version 1.5.1 and keep Chrome open."
+    : seenMin < 5 ? `The helper is running in your Chrome (checked in ${Math.max(0, Math.round(seenMin))} min ago).`
+    : `The helper last checked in ${ago(st!.helperSeenAt)}. Chrome may be closed, or the helper needs reloading.`;
+  const auto = !st ? "Loading…" : st.current ? null : st.reason ? `Not applying: ${st.reason}` : "On, waiting for the next random gap before the next application.";
+  const skipped = log.filter((l) => l.outcome === "needs_you" && Date.now() - new Date(l.at).getTime() < 864e5);
+  return (
+    <div className="card hint">
+      <h3 style={{ marginTop: 0 }}>Right now <span className="small muted">(refreshes every 30 seconds)</span></h3>
+      <div className="small">{helper}</div>
+      {st?.current
+        ? <p><b>Applying now:</b> {st.current.title} at {st.current.company} (started {ago(st.current.at)}). <a href={`https://www.linkedin.com/jobs/view/${st.current.job_id.split(":")[1]}/`} target="_blank" rel="noreferrer">Open ↗</a></p>
+        : <p className="small"><b>Auto-apply:</b> {auto}</p>}
+      {st?.enabled && <p className="small">Today: <b>{st.doneToday} of {st.target}</b> sent automatically · {st.queued} approved jobs waiting</p>}
+      <details open={recent.length > 0}>
+        <summary className="small">Applied in the last 24 hours: {recent.length}{skipped.length ? ` · ${skipped.length} left for you` : ""}</summary>
+        <table className="jobs small"><tbody>
+          {recent.map((a) => (
+            <tr key={a.id}><td className="muted">{ago(a.applied_at)}</td><td><b>{a.title}</b> <span className="muted">{a.company}</span></td>
+              <td>{METHOD[a.method] ?? a.method}</td><td>{a.confirmed_at ? <span className="ok">Confirmed by email</span> : <span className="muted">No confirmation email yet</span>}</td></tr>))}
+          {skipped.map((l) => (
+            <tr key={l.id}><td className="muted">{ago(l.at)}</td><td><b>{l.title}</b> <span className="muted">{l.company}</span></td><td><span className="pill grade-C">Needs you</span></td><td className="muted">{l.detail}</td></tr>))}
+          {!recent.length && !skipped.length && <tr><td className="muted">Nothing yet.</td></tr>}
+        </tbody></table>
+      </details>
+    </div>
+  );
+}
+
 type Log = { id: number; job_id: string; title: string | null; company: string | null; at: string; outcome: string; detail: string | null; answers: { question: string; answer: string }[] | null };
-const OUTCOME: Record<string, string> = { submitted: "Submitted", needs_you: "Needs you", external: "Company site", applied_before: "Already applied", paused: "Paused", error: "Error" };
+const OUTCOME: Record<string, string> = { in_progress: "Applying now", submitted: "Submitted", needs_you: "Needs you", external: "Company site", applied_before: "Already applied", paused: "Paused", error: "Error" };
 const hourLabel = (h: number) => (h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h === 12 ? "12 PM" : `${h - 12} PM`);
 const linkedinUrl = (j: J) => `https://www.linkedin.com/jobs/view/${j.id.split(":")[1]}/`;
 
@@ -103,9 +139,16 @@ export default function EasyApply() {
   const auto: AutoApply = { ...DEFAULT_AUTO, ...(s?.autoApply ?? {}) };
   const [autoDirty, setAutoDirty] = useState(false);
   const editAuto = (patch: Partial<AutoApply>) => { setS((x) => (x ? { ...x, autoApply: { ...auto, ...patch } } : x)); setAutoDirty(true); };
-  const autoStatus = useData(() => apiGet<{ enabled: boolean; paused: string | null; target: number; doneToday: number; queued: number; reason: string; inHours: boolean }>("/api/helper/auto")
-    .then((data) => ({ data, error: null }), (e) => ({ data: null, error: (e as Error).message })));
+  const autoStatus = useData(() => apiGet<AutoStatus>("/api/helper/auto").then((data) => ({ data, error: null }), (e) => ({ data: null, error: (e as Error).message })));
   const log = useData(() => supabase().from("auto_apply_log").select("id, job_id, title, company, at, outcome, detail, answers").order("at", { ascending: false }).limit(40));
+  const recent = useData(() => supabase().from("applications").select("id, job_id, title, company, applied_at, method, confirmed_at")
+    .gte("applied_at", new Date(Date.now() - 864e5).toISOString()).order("applied_at", { ascending: false }).limit(50));
+  // The live view refreshes itself every 30 seconds.
+  useEffect(() => {
+    const t = setInterval(() => { autoStatus.reload(); log.reload(); recent.reload(); }, 30000);
+    return () => clearInterval(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const saveAuto = async (next: AutoApply, done: string) => {
     if (await savePatch({ autoApply: next }, done)) { setS((x) => (x ? { ...x, autoApply: next } : x)); setAutoDirty(false); autoStatus.reload(); }
   };
@@ -143,6 +186,8 @@ export default function EasyApply() {
       </p>
       {prof.error && <div className="card err">Could not load your settings: {prof.error}</div>}
       {msg && <div className="card hint small">{msg} <button className="link-inline" onClick={() => setMsg("")}>Close</button></div>}
+
+      <LiveView st={autoStatus.data} recent={(recent.data as Recent[] | null) ?? []} log={(log.data as Log[] | null) ?? []} />
 
       <div className="grid2">
         <div className="card">
