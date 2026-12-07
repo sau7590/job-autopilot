@@ -47,6 +47,8 @@ export function jobsFromAlert(e: IncomingEmail): Job[] {
         url: k.url(id), applyUrl: k.url(id),
         description: `From a ${k.source === "linkedin_jobs" ? "LinkedIn" : k.source === "indeed" ? "Indeed" : "Glassdoor"} job alert: ${title} at ${company}${location ? `, ${location}` : ""}. Open the job for the full description.`,
         postedAt: e.receivedAt, ats: k.source === "linkedin_jobs" ? "linkedin" : undefined,
+        // LinkedIn alerts label some jobs "Easy Apply" between the job's lines and its link. No label proves nothing.
+        ...(k.source === "linkedin_jobs" && /^\s*easy apply\s*$/im.test(chunk.slice(-600)) ? { easyApply: true, easyApplySource: "alert_badge" as const } : {}),
       });
     }
   }

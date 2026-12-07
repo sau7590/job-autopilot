@@ -5,7 +5,7 @@
   window.__jah = true;
 
   const api = (path, opts = {}) => chrome.runtime.sendMessage({ type: "api", path, ...opts });
-  const state = { jobId: "", info: null, sawDialog: false, filledSteps: new WeakSet(), lastStepKey: "", applied: new Set(), busy: false, minimized: false };
+  const state = { jobId: "", reported: "", kind: "", info: null, sawDialog: false, filledSteps: new WeakSet(), lastStepKey: "", applied: new Set(), busy: false, minimized: false };
 
   // ---------- panel ----------
   const panel = document.createElement("div");
@@ -24,6 +24,7 @@
       ${!state.jobId ? `<div class="muted">Open a job to start.</div>` :
         job ? `<div><b>${esc(job.title)}</b> at ${esc(job.company)}</div><div class="muted">Score ${esc(job.score ?? "–")} ${esc(job.grade ?? "")} · ${esc(job.status)}${job.tailored ? " · tailored resume ready" : ""}</div>`
             : `<div class="muted">This job isn't in your Jobs list yet. The helper can still fill it from your saved answers and resume.</div>`}
+      ${state.kind === "easy" ? `<div class="ok">Easy Apply job: click Easy Apply and the helper fills each page.</div>` : state.kind === "external" ? `<div class="warn">Not Easy Apply: this job applies on the company's own site, so the helper can't fill it. The app now knows; press Next approved job.</div>` : ""}
       ${i ? `<div class="muted">Applied today: ${i.appliedToday} of ${i.dailyCap}${i.savedAnswers < 6 ? ` · <span class="warn">add your saved answers in Settings</span>` : ""}</div>` : ""}
       ${i && i.appliedToday >= i.dailyCap ? `<div class="warn">You've reached your daily cap. You can change it in Settings.</div>` : ""}
       <div id="jah-status" class="muted" style="margin-top:6px">${esc(status)}</div>
@@ -202,6 +203,29 @@
     return [title, company];
   }
 
+  /**
+   * Which apply button the job page shows. LinkedIn's top card has either "Easy Apply" (a LinkedIn form) or "Apply"
+   * (goes to the company's site, aria-label "... on company website"). Reported once per job so the app's Easy Apply
+   * label is checked against the real page.
+   */
+  function applyButton() {
+    const btns = deepAll("button, a").filter((b) => visible(b) && !b.closest("li, .job-card-container, [data-job-id], #jah-panel"));
+    const label = (b) => `${text(b)} ${b.getAttribute("aria-label") || ""}`.trim();
+    if (btns.some((b) => /^easy apply\b/i.test(text(b)) || /^easy apply to\b/i.test(b.getAttribute("aria-label") || ""))) return "easy";
+    if (btns.some((b) => /on company website/i.test(b.getAttribute("aria-label") || "") || (/^apply$/i.test(text(b)) && /jobs-apply-button|apply/i.test(b.className + " " + label(b))))) return "external";
+    return "";
+  }
+  async function checkButton() {
+    const id = state.jobId;
+    if (!id || state.reported === id) return;
+    const kind = applyButton();
+    if (!kind) return;
+    state.reported = id;
+    state.kind = kind;
+    render();
+    await api("/api/helper/seen", { method: "POST", body: { linkedinId: id, easyApply: kind === "easy" } });
+  }
+
   async function checkSent() {
     const id = state.jobId;
     if (!id || !state.sawDialog || state.applied.has(id)) return;
@@ -233,7 +257,8 @@
   let timer = 0;
   const tick = () => {
     const id = currentJobId();
-    if (id !== state.jobId) { state.jobId = id; state.lastStepKey = ""; state.sawDialog = false; status = ""; loadInfo(); }
+    if (id !== state.jobId) { state.jobId = id; state.lastStepKey = ""; state.sawDialog = false; state.kind = ""; status = ""; loadInfo(); }
+    checkButton();
     const d = dialog();
     if (!!d !== !!panel.querySelector("#jah-fill")) render();
     if (d) { state.sawDialog = true; fillStep(false); }

@@ -4,14 +4,17 @@ import { api, apiDownload, saveBlob, selectAll, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { ago } from "@/ui/Shell";
 import type { Tailored } from "@/agents/tailor";
+import { STATUS_LABEL as EASY_LABEL, easyApplyStatus } from "@/lib/easyApply";
 
 type J = {
   id: string; title: string; company: string; location: string | null; remote: boolean | null; url: string; apply_url: string | null; source: string;
   easy_apply: boolean | null; posted_at: string | null; first_seen_at: string; salary_min: number | null; salary_max: number | null; score: number | null;
   grade: string | null; track: string | null; reasons: string[] | null; matched_skills: string[] | null; missing_skills: string[] | null;
   work_auth_flag: boolean | null; summary: string | null; referral_names: string[] | null; status: string; status_at: string | null;
-  feedback: string | null; tailored: Tailored | null; filter_reason?: string | null;
+  feedback: string | null; tailored: Tailored | null; filter_reason?: string | null; easy_apply_source?: string | null;
 };
+/** "Easy Apply" only with evidence behind it (see src/lib/easyApply.ts). */
+const easyLabel = (j: J) => { const k = easyApplyStatus(j); return k === "confirmed" || k === "likely" ? ` · ${EASY_LABEL[k]}` : ""; };
 type SortKey = "score" | "title" | "company" | "location" | "posted" | "found" | "source" | "status";
 
 const COLS = "id,title,company,location,remote,url,apply_url,source,easy_apply,posted_at,first_seen_at,salary_min,salary_max,score,grade,track,reasons,matched_skills,missing_skills,work_auth_flag,summary,referral_names,status,status_at,feedback,tailored";
@@ -37,8 +40,10 @@ export default function Jobs() {
   const { data, error, reload: reloadMain } = useData(async () => {
     const run = (cols: string) => selectAll<J>((a, b) =>
       supabase().from("jobs").select(cols).neq("status", "filtered").order("score", { ascending: false, nullsFirst: false }).order("id").range(a, b), 10000);
-    const r = await run(COLS + ",filter_reason");
-    return r.error ? run(COLS) : r; // before migration 004 there is no filter_reason column
+    const r = await run(COLS + ",filter_reason,easy_apply_source");
+    if (!r.error) return r;
+    const r2 = await run(COLS + ",filter_reason"); // before migration 006 there is no easy_apply_source column
+    return r2.error ? run(COLS) : r2; // before migration 004 there is no filter_reason column
   });
   const filteredQ = useData(async () => {
     const r = await selectAll<J>((a, b) =>
@@ -95,7 +100,7 @@ export default function Jobs() {
       (tab === "all" ? !!company || j.status !== "filtered" : j.status === tab) &&
       (!needle || `${j.title} ${j.company} ${j.location ?? ""} ${j.summary ?? ""} ${(j.matched_skills ?? []).join(" ")}`.toLowerCase().includes(needle)) &&
       (minGrade === "F" || (j.grade ?? "F") <= minGrade) &&
-      (!track || j.track === track) && (!source || j.source === source) && (!remoteOnly || j.remote) && (!easyOnly || j.easy_apply) &&
+      (!track || j.track === track) && (!source || j.source === source) && (!remoteOnly || j.remote) && (!easyOnly || ["confirmed", "likely"].includes(easyApplyStatus(j))) &&
       (!cutoff || new Date(j.posted_at ?? j.first_seen_at).getTime() >= cutoff));
     const val = (j: J): string | number => {
       switch (sort.key) {
@@ -214,7 +219,7 @@ export default function Jobs() {
         </select>
         <label className="check"><input type="checkbox" checked={remoteOnly} onChange={(e) => setRemoteOnly(e.target.checked)} /> Remote only</label>
         <label className="check"><input type="checkbox" checked={easyOnly} onChange={(e) => setEasyOnly(e.target.checked)} /> Easy Apply only</label>
-        {tab === "approved" && <a className="btn" href="/helper#start" title="Opens your next approved LinkedIn job; the apply helper fills the form">Apply on LinkedIn with the helper</a>}
+        {tab === "approved" && <a className="btn" href="/easy-apply" title="Review, tailor and apply to LinkedIn Easy Apply jobs">Go to Easy Apply</a>}
       </div>
 
       {picked.size > 0 && (
@@ -250,7 +255,7 @@ export default function Jobs() {
                   <td>
                     <strong>{j.title}</strong>
                     <div className="small muted">
-                      {TRACK_LABEL[j.track ?? ""] ?? ""}{pay(j) ? ` · ${pay(j)}` : ""}{j.easy_apply ? " · Easy Apply" : ""}
+                      {TRACK_LABEL[j.track ?? ""] ?? ""}{pay(j) ? ` · ${pay(j)}` : ""}{easyLabel(j)}
                       {j.referral_names?.length ? " · referral possible" : ""}{j.tailored ? " · tailored" : ""}
                     </div>
                     {j.status === "filtered" && <div className="small err">Filtered out: {j.filter_reason}</div>}

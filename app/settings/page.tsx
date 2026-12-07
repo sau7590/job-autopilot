@@ -185,6 +185,7 @@ export default function Settings() {
           Searches every job title in Dallas-Fort Worth (50 miles), your other places, and remote US. Apify charges per job returned (about $0.001 to $0.002 each),
           so it runs less often than the free company job boards. Each run looks back a few hours more than this gap, so nothing is missed between runs.
         </p>
+        <p className="small">Titles, places and the time window for LinkedIn Easy Apply are on the <a href="/easy-apply">Easy Apply</a> page.</p>
         <label className="row"><input type="checkbox" checked={!!s.linkedinEasyApplyOnly} onChange={(e) => up({ linkedinEasyApplyOnly: e.target.checked })} /> LinkedIn search: Easy Apply jobs only</label>
         <label>LinkedIn search: jobs posted within the last</label>
         <select value={s.linkedinPostedWithinHours ?? 0} onChange={(e) => up({ linkedinPostedWithinHours: Number(e.target.value) })}>

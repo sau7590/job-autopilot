@@ -18,7 +18,11 @@ export function jobsFromCapture(p: CapturePayload): Job[] {
     if (!title || !company) continue;
     const key = linkedin ? `linkedin_jobs:${id}` : `manual:${id}`;
     const description = String(c.description ?? "").slice(0, 20000);
-    const easyApply = linkedin && (c.lines ?? []).some((l) => /^easy apply$/i.test(String(l).trim()));
+    // The card's own "Easy Apply" label is seen evidence; a page searched with the Easy Apply filter is a strong hint.
+    // A card without the label proves nothing (it may be cut off), so it stays unknown.
+    const badge = linkedin && (c.lines ?? []).some((l) => /^easy apply$/i.test(String(l).trim()));
+    const filtered = linkedin && /[?&]f_AL=true\b/.test(p.page);
+    const easyApplySource = badge ? "search_card" as const : filtered ? "search_filter" as const : undefined;
     out.set(key, {
       id: key,
       source: linkedin ? "linkedin_jobs" : "manual",
@@ -28,7 +32,7 @@ export function jobsFromCapture(p: CapturePayload): Job[] {
       location,
       remote: /\bremote\b/i.test(location),
       url: linkedin ? `https://www.linkedin.com/jobs/view/${id}/` : c.url,
-      ...(easyApply ? { easyApply: true, ats: "linkedin" } : {}),
+      ...(easyApplySource ? { easyApply: true, easyApplySource, ats: "linkedin" as const } : {}),
       description: description || `Saved from a job search page you had open (${title} at ${company}, ${location || "no location"}).`,
     });
   }
@@ -45,7 +49,7 @@ export function bookmarkletSource(appUrl: string): string {
 document.querySelectorAll('a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jk="]').forEach(a=>{
 const m=a.href.match(/jobs\\/view\\/(?:[^/]*-)?(\\d+)|currentJobId=(\\d+)|jk=([\\w]+)/);if(!m)return;const id=m[1]||m[2]||m[3];if(seen.has(id))return;
 const box=a.closest('li,[data-job-id],[data-occludable-job-id],.job_seen_beacon,article')||a.parentElement;if(!box)return;seen.add(id);
-cards.push({id,url:a.href.split('?')[0],lines:box.innerText.split('\\n').map(s=>s.trim()).filter(Boolean).slice(0,8)});});
+cards.push({id,url:a.href.split('?')[0],lines:box.innerText.split('\\n').map(s=>s.trim()).filter(Boolean).slice(0,12)});});
 const cur=(location.href.match(/currentJobId=(\\d+)/)||[])[1];const d=document.querySelector('.jobs-description__content,.jobs-description,#jobDescriptionText,[class*="description__text"]');
 if(cur&&d){const c=cards.find(c=>c.id===cur);if(c)c.description=d.innerText.slice(0,8000);}
 if(!cards.length){alert('No job cards found on this page. Open a job search results page first.');return;}

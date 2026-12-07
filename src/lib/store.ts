@@ -4,6 +4,7 @@ import type { Job, SearchSettings, WatchCompany } from "@/lib/types";
 import type { Connection } from "@/agents/referrals";
 import type { ScanResult } from "@/agents/orchestrator";
 import { DEFAULT_SETTINGS, WATCHLIST_FIXES } from "@/config/defaults";
+import { EVIDENCE_VALUE, strongerEvidence, type EasyApplyEvidence } from "@/lib/easyApply";
 
 /** Service-role client for the background worker only. Never shipped to the browser. */
 export function serviceClient(): SupabaseClient {
@@ -123,6 +124,7 @@ export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult
   } catch (e) {
     console.log(`::warning::Could not save filtered or waiting jobs (run supabase/migrations/004_all_jobs.sql): ${(e as { message?: string }).message ?? e}`);
   }
+  await recordEasyApply(db, userId, evidenceOf([...r.scored.map((x) => x.job), ...r.pending, ...r.filtered.map((x) => x.job)]));
   const { error } = await db.from("scan_runs").insert({
     user_id: userId, started_at: r.startedAt, finished_at: new Date().toISOString(), fetched: r.fetched, after_dedupe: r.afterDedupe,
     new_jobs: r.newJobs, passed_rules: r.passedRules, scored: r.scored.length, auto_approved: r.autoApproved.length,
@@ -141,6 +143,41 @@ export function withApifyBudget(merged: SearchSettings, saved: Partial<SearchSet
 }
 
 /**
+ * Records Easy Apply evidence on stored jobs, keeping the strongest evidence each job has had (see src/lib/easyApply.ts).
+ * Runs after the jobs are saved, so it also upgrades jobs that were stored before (an alert job later seen on a search
+ * page, or opened with the helper). Never fails the caller: before migration 006 there is no easy_apply_source column.
+ */
+export async function recordEasyApply(db: SupabaseClient, userId: string, items: { id: string; evidence: EasyApplyEvidence }[]): Promise<number> {
+  const byId = new Map(items.map((i) => [i.id, i.evidence]));
+  if (!byId.size) return 0;
+  try {
+    const ids = [...byId.keys()];
+    const current = new Map<string, string | null>();
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data, error } = await db.from("jobs").select("id, easy_apply_source").eq("user_id", userId).in("id", ids.slice(i, i + 200));
+      if (error) throw error;
+      for (const r of data ?? []) current.set(r.id, r.easy_apply_source);
+    }
+    const groups = new Map<EasyApplyEvidence, string[]>();
+    for (const [id, ev] of byId) if (current.has(id) && strongerEvidence(ev, current.get(id))) groups.set(ev, [...(groups.get(ev) ?? []), id]);
+    let n = 0;
+    for (const [ev, list] of groups) {
+      for (let i = 0; i < list.length; i += 200) {
+        const { error } = await db.from("jobs").update({ easy_apply: EVIDENCE_VALUE[ev], easy_apply_source: ev }).eq("user_id", userId).in("id", list.slice(i, i + 200));
+        if (error) throw error;
+        n += Math.min(200, list.length - i);
+      }
+    }
+    return n;
+  } catch (e) {
+    console.log(`::warning::Could not record Easy Apply evidence (run supabase/migrations/006_easy_apply_evidence.sql): ${(e as { message?: string }).message ?? e}`);
+    return 0;
+  }
+}
+
+export const evidenceOf = (jobs: Job[]) => jobs.flatMap((j) => (j.easyApplySource ? [{ id: j.id, evidence: j.easyApplySource }] : []));
+
+/**
  * Saves jobs found outside a scan (alert emails, a captured search page): the ones that pass the user's filters wait
  * to be scored (pending), the rest are kept as filtered. Returns how many passed.
  */
@@ -155,6 +192,7 @@ export async function saveFoundJobs(db: SupabaseClient, userId: string, jobs: Jo
     ...dropped.map(({ job, reason }) => ({ ...jobRow(userId, job), status: "filtered", status_at: now, filter_reason: reason })),
   ];
   const { error } = await db.from("jobs").upsert(rows, { onConflict: "user_id,id", ignoreDuplicates: true });
+  await recordEasyApply(db, userId, evidenceOf(jobs));
   if (error) {
     // Before migration 004 there is no pending/filtered status: show the matching jobs unscored in To review instead.
     const fallback = kept.map((j) => ({ ...jobRow(userId, j), status: "new", status_at: now, summary: unscoredNote }));

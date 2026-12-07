@@ -7,7 +7,7 @@ import { useSession } from "./hooks";
 
 const NAV = [
   ["/", "Home"], ["/jobs", "Jobs"], ["/applications", "Applications"], ["/inbox", "Inbox"],
-  ["/sources", "Search sources"], ["/capture", "Capture"], ["/helper", "Apply helper"], ["/insights", "Insights"], ["/settings", "Settings"],
+  ["/sources", "Search sources"], ["/easy-apply", "Easy Apply"], ["/capture", "Capture"], ["/helper", "Apply helper"], ["/insights", "Insights"], ["/settings", "Settings"],
 ] as const;
 
 export function Shell({ children }: { children: ReactNode }) {

@@ -1,3 +1,4 @@
+import type { EasyApplyEvidence } from "./easyApply";
 /** One job posting, normalized from any source. */
 export interface Job {
   /** Stable id: `${source}:${sourceId}` */
@@ -17,6 +18,8 @@ export interface Job {
   /** ATS behind the posting, used to pick the apply strategy. */
   ats?: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "linkedin" | "other";
   easyApply?: boolean;
+  /** Why easyApply is set: the evidence behind it (see src/lib/easyApply.ts). Unset means unknown. */
+  easyApplySource?: EasyApplyEvidence;
 }
 
 export type SourceName =
@@ -75,6 +78,10 @@ export interface SearchSettings {
   linkedinEasyApplyOnly: boolean;
   /** LinkedIn job search looks back this many hours (0 = the gap between runs plus 4 hours). */
   linkedinPostedWithinHours: number;
+  /** Job titles the LinkedIn search uses; empty means every title in your resume tracks. */
+  linkedinTitles?: string[];
+  /** Places the LinkedIn search uses; empty means your Locations. */
+  linkedinLocations?: string[];
   /** Fixed answers the apply helper uses for application questions (phone, work authorization, salary...). */
   applicationAnswers: Record<string, string>;
   /** sha256 of the apply helper's key (the key itself is shown once and never stored). */

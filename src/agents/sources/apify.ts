@@ -1,5 +1,6 @@
 import type { Job, SearchSettings } from "@/lib/types";
 import { looksRemote, stripHtml, type Fetcher } from "@/lib/http";
+import { linkedinSearches } from "@/lib/linkedinSearch";
 
 /**
  * Apify actors used by the app. Store actors change their output fields over time,
@@ -73,26 +74,12 @@ export async function runActor(
 
 interface ApifyRun { id: string; status: string; defaultDatasetId: string; usageTotalUsd?: number }
 
-/** Dallas-Fort Worth suburbs: one metro search with a radius covers them all. */
-const DFW = /^(dallas|plano|irving|frisco|fort worth|richardson|addison|westlake|las colinas|arlington|carrollton|allen|mckinney|grapevine|southlake|coppell|denton)\b/i;
-
 /**
  * LinkedIn job searches: every target title in the Dallas-Fort Worth area (50-mile radius), in any other place you listed,
  * and as remote across the country. Looks back a few hours more than the gap between runs, so nothing falls between them.
  */
 export function linkedinJobsInput(settings: SearchSettings, maxResults = settings.linkedinJobsMaxResults || 150) {
-  const lookbackSecs = Math.round((settings.linkedinPostedWithinHours || (settings.linkedinJobsEveryHours || 24) + 4) * 3600);
-  const easy = settings.linkedinEasyApplyOnly ? "&f_AL=true" : "";
-  const titles = [...new Set(settings.tracks.flatMap((t) => t.titles))];
-  const places = new Set<string>();
-  for (const l of settings.locations) places.add(DFW.test(l.trim()) ? "Dallas-Fort Worth Metroplex" : l.trim());
-  const urls: string[] = [];
-  const base = (title: string, loc: string) =>
-    `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(title)}&location=${encodeURIComponent(loc)}&f_TPR=r${lookbackSecs}${easy}`;
-  for (const title of titles) {
-    for (const loc of places) urls.push(`${base(title, loc)}${loc === "Dallas-Fort Worth Metroplex" ? "&distance=50" : ""}`);
-    if (settings.allowRemote) urls.push(`${base(title, settings.remoteCountry)}&f_WT=2`);
-  }
+  const urls = linkedinSearches(settings).map((x) => x.url);
   // Split the result cap across the searches, so one run costs at most about maxResults x $0.002.
   const perSearch = Math.max(1, Math.min(25, Math.floor(maxResults / Math.max(1, urls.length))));
   return { urls, scrapeCompany: false, limitPerSource: perSearch };
@@ -108,6 +95,10 @@ export function mapLinkedinJob(item: Item): Job | null {
   const workType = pick(item, "workplaceType", "workType", "workRemoteAllowed") ?? "";
   const description = stripHtml(pick(item, "descriptionText", "descriptionHtml", "description") ?? "");
   const applyUrl = pick(item, "applyUrl", "applyMethod.companyApplyUrl", "externalApplyUrl");
+  // This actor leaves applyUrl empty for most jobs, so a missing link proves nothing. Only an Easy Apply-filtered
+  // search (f_AL=true in the search URL) says Easy Apply; a company link says it isn't.
+  const fromEasySearch = /[?&]f_AL=true\b/.test(pick(item, "inputUrl") ?? "");
+  const easyApplySource = applyUrl ? "search_external_link" as const : fromEasySearch ? "search_filter" as const : undefined;
   return {
     id: `linkedin_jobs:${id}`,
     source: "linkedin_jobs",
@@ -121,7 +112,7 @@ export function mapLinkedinJob(item: Item): Job | null {
     description,
     postedAt: pick(item, "postedAt", "listedAt", "publishedAt"),
     ats: applyUrl ? "other" : "linkedin",
-    easyApply: !applyUrl,
+    ...(easyApplySource ? { easyApply: !applyUrl, easyApplySource } : {}),
   };
 }
 

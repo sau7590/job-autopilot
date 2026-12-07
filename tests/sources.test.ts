@@ -34,8 +34,14 @@ describe("sourcing agents", () => {
   it("maps LinkedIn job items with differing field names", () => {
     const a = mapLinkedinJob({ id: "1", title: "AI Lead", companyName: "Delta", link: "https://linkedin.com/jobs/view/1", location: "Dallas, TX" });
     const b = mapLinkedinJob({ jobId: 2, jobTitle: "Manager AI", company: { name: "Echo" }, jobUrl: "u", applyUrl: "https://echo.com/apply" });
-    expect(a).toMatchObject({ company: "Delta", easyApply: true, ats: "linkedin" });
-    expect(b).toMatchObject({ company: "Echo", easyApply: false, applyUrl: "https://echo.com/apply" });
+    // No apply link proves nothing (the actor leaves applyUrl empty for most jobs), so Easy Apply stays unknown.
+    expect(a).toMatchObject({ company: "Delta", ats: "linkedin" });
+    expect(a?.easyApply).toBeUndefined();
+    expect(mapLinkedinJob({ id: "1", title: "AI Lead", companyName: "Delta", link: "l", applyUrl: "" })?.easyApply).toBeUndefined();
+    expect(b).toMatchObject({ company: "Echo", easyApply: false, easyApplySource: "search_external_link", applyUrl: "https://echo.com/apply" });
+    // A search limited to Easy Apply is evidence.
+    expect(mapLinkedinJob({ id: "3", title: "FDE", companyName: "F", link: "l", inputUrl: "https://www.linkedin.com/jobs/search/?keywords=x&f_TPR=r86400&f_AL=true" }))
+      .toMatchObject({ easyApply: true, easyApplySource: "search_filter" });
     expect(mapLinkedinJob({ title: "no id" })).toBeNull();
   });
 
