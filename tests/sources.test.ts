@@ -111,6 +111,12 @@ describe("LinkedIn hiring posts", () => {
     expect(linkedinPostsInput(DEFAULT_SETTINGS).searchQueries).toContain('hiring "forward deployed"');
     expect(linkedinPostsInput(DEFAULT_SETTINGS).authorUrls).toBeUndefined();
     expect(linkedinPostsInput(DEFAULT_SETTINGS, ["https://linkedin.com/in/a"]).authorUrls).toEqual(["https://linkedin.com/in/a"]);
+    // The post budget is split across queries, so a scan never reads more than about 100 posts.
+    const pub = linkedinPostsInput(DEFAULT_SETTINGS);
+    expect(pub.searchQueries.length * pub.maxPosts).toBeLessThanOrEqual(100);
+    const many = Array.from({ length: 80 }, (_, i) => `https://linkedin.com/in/p${i}`);
+    expect(linkedinPostsInput(DEFAULT_SETTINGS, many, 50)).toMatchObject({ searchQueries: ["hiring"], maxPosts: 50 });
+    expect(linkedinPostsInput(DEFAULT_SETTINGS, many).authorUrls).toHaveLength(50);
   });
 });
 

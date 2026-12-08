@@ -84,6 +84,7 @@ export const DEFAULT_SETTINGS: SearchSettings = {
   linkedinPostedWithinHours: 0,
   applicationAnswers: {},
   apifyMonthlyBudgetUsd: 10,
+  linkedinPostsPerScan: 100,
   scanStartHour: 6,
   scanEndHour: 21,
   scanTimeZone: "America/Chicago",

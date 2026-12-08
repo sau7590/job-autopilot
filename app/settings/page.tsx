@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, apiGet, apiUpload, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { ListEditor } from "@/ui/ListEditor";
+import { LinkedinStatus } from "@/ui/LinkedinStatus";
 import { RunScan } from "@/ui/RunScan";
 import { DEFAULT_SETTINGS, DEFAULT_WATCHLIST } from "@/config/defaults";
 import { normCompany, parseCompanyFollows, parseConnectionsCsv } from "@/agents/referrals";
@@ -30,6 +31,8 @@ export default function Settings() {
   const [loadError, setLoadError] = useState("");
   const [dirty, setDirty] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
+  const [linkedinMsg, setLinkedinMsg] = useState("");
+  const [linkedinKey, setLinkedinKey] = useState(0);
   const wl = useData(() => supabase().from("watchlist").select("*").order("name"));
   const [newCo, setNewCo] = useState({ name: "", ats: "other", slug: "" });
   const [checks, setChecks] = useState<Record<number, Check | "checking">>({});
@@ -123,24 +126,38 @@ export default function Settings() {
     wl.reload();
   };
   const uploadLinkedin = async (files: File[]) => {
-    for (const f of files) {
-      const text = await f.text();
-      if (/^Organization,/m.test(text)) await uploadFollows(text);
-      else await uploadConnections(text);
+    const done: string[] = [];
+    try {
+      for (const f of files) {
+        setLinkedinMsg(`Uploading ${f.name}…`);
+        const text = await f.text();
+        done.push(/^Organization,/m.test(text) ? await uploadFollows(text) : await uploadConnections(text));
+      }
+      setLinkedinMsg(`✓ ${done.join(" ")}`);
+    } catch (e) {
+      setLinkedinMsg(`✗ Upload failed: ${e instanceof Error ? e.message : String(e)}`);
     }
+    setLinkedinKey((k) => k + 1);
   };
   const uploadFollows = async (text: string) => {
     const names = parseCompanyFollows(text);
     const rows = [...new Map(names.map((n) => [normCompany(n), n])).entries()].filter(([k]) => k).map(([norm, name]) => ({ user_id: prof.user_id, norm, name, follows: true }));
-    for (let i = 0; i < rows.length; i += 500) await supabase().from("company_candidates").upsert(rows.slice(i, i + 500), { onConflict: "user_id,norm" });
-    setMsg(`Loaded ${rows.length} companies you follow. The next scans add the relevant ones to the companies we watch.`);
+    const at = new Date().toISOString();
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await supabase().from("company_candidates").upsert(rows.slice(i, i + 500).map((r) => ({ ...r, follows_uploaded_at: at })), { onConflict: "user_id,norm" });
+      if (error) throw error;
+    }
+    return `Loaded ${rows.length} companies you follow; the next scans add the relevant ones to the companies we watch.`;
   };
   const uploadConnections = async (text: string) => {
     const conns = parseConnectionsCsv(text);
+    if (!conns.length) throw new Error("no connections found in this file. Is it Connections.csv?");
     await supabase().from("connections").delete().eq("user_id", prof.user_id);
-    for (let i = 0; i < conns.length; i += 500)
-      await supabase().from("connections").insert(conns.slice(i, i + 500).map((c) => ({ user_id: prof.user_id, first_name: c.firstName, last_name: c.lastName, url: c.url, company: c.company, position: c.position, connected_on: c.connectedOn ?? null })));
-    setMsg(`Loaded ${conns.length} connections. Jobs at their companies show "Referral available", and the next scans add their relevant employers to the companies we watch.`);
+    for (let i = 0; i < conns.length; i += 500) {
+      const { error } = await supabase().from("connections").insert(conns.slice(i, i + 500).map((c) => ({ user_id: prof.user_id, first_name: c.firstName, last_name: c.lastName, url: c.url, company: c.company, position: c.position, connected_on: c.connectedOn ?? null })));
+      if (error) throw error;
+    }
+    return `Loaded ${conns.length} connections; jobs at their companies show "Referral available".`;
   };
   const list = (wl.data as WL[] | null) ?? [];
 
@@ -207,6 +224,8 @@ export default function Settings() {
           Apify runs LinkedIn (about $0.002 a job), Indeed (about $0.0001 a job) and LinkedIn hiring posts. Discovery rules run first.
           Once the month&apos;s budget is spent, Apify stops until the 1st; company job boards, careers pages and job-alert emails keep working.
         </p>
+        <label>Most LinkedIn hiring posts read per scan (about $0.002 each)</label>
+        <input type="number" min={0} max={1000} value={s.linkedinPostsPerScan ?? 100} onChange={(e) => up({ linkedinPostsPerScan: Number(e.target.value) })} />
         <label>LinkedIn post searches (public posts from anyone, plus your connections when Connections.csv is uploaded)</label>
         <ListEditor items={s.linkedinPostQueries} placeholder='Add a search, e.g. hiring "AI platform"' onChange={(linkedinPostQueries) => up({ linkedinPostQueries })} />
       </div>
@@ -251,7 +270,9 @@ export default function Settings() {
       <h2>LinkedIn connections (for referrals)</h2>
       <div className="card">
         <p className="small muted">From your LinkedIn data export (Settings, Data privacy, Get a copy of your data), choose <b>Connections.csv</b> and <b>Company Follows.csv</b> together. No LinkedIn login is shared.</p>
+        <LinkedinStatus reloadKey={linkedinKey} />
         <input type="file" accept=".csv" multiple onChange={(e) => e.target.files?.length && uploadLinkedin([...e.target.files])} />
+        {linkedinMsg && <p className={`small ${linkedinMsg.startsWith("✗") ? "err" : linkedinMsg.startsWith("✓") ? "ok" : ""}`}>{linkedinMsg}</p>}
       </div>
 
       <h2>Companies we watch ({list.length})</h2>

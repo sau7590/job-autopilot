@@ -127,7 +127,7 @@ export interface ScanMeta {
   /** Sources this run was allowed to use (a manual scan can pick them). */
   sources: string[];
   /** Claude tokens used scoring this scan. */
-  llmTokens: { input: number; output: number; cacheRead: number; cacheWrite: number; calls: number };
+  llmTokens: { input: number; output: number; cacheRead: number; cacheWrite: number; calls: number; model?: string };
 }
 
 export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult, threshold: number, meta?: ScanMeta) {

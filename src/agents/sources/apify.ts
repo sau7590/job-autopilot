@@ -54,7 +54,10 @@ export async function runActor(
     body: JSON.stringify(input),
   });
   if (start.status === 402 || start.status === 403) throw new ApifyCreditError(start.status);
-  if (!start.ok) throw new Error(`Apify ${actor} failed to start: ${start.status}`);
+  if (!start.ok) {
+    const why = await start.text().then((t) => { try { return (JSON.parse(t) as { error?: { message?: string } }).error?.message ?? t; } catch { return t; } }).catch(() => "");
+    throw new Error(`Apify ${actor} failed to start: ${start.status}${why ? ` (${why.slice(0, 200)})` : ""}`);
+  }
   let run = ((await start.json()) as { data: ApifyRun }).data;
   const deadline = Date.now() + (timeoutSecs + 60) * 1000;
   while (!["SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"].includes(run.status)) {
@@ -215,15 +218,23 @@ export function mapLinkedinJob(item: Item, ruleId?: string): Job | null {
  * Public LinkedIn post search. With authorUrls the actor only returns posts by those people, so the
  * orchestrator runs it twice: once open to everyone (the user's searches) and once limited to their connections.
  */
-export function linkedinPostsInput(settings: SearchSettings, authorUrls: string[] = []) {
+/** Most posts one scan reads in total (public and connections), about $0.002 each. */
+export const POSTS_PER_SCAN = 100;
+
+/**
+ * maxPosts is per search query, so the scan's post budget is split across the queries (at most 4 public queries,
+ * one "hiring" query for connections, at most 50 connections per run).
+ */
+export function linkedinPostsInput(settings: SearchSettings, authorUrls: string[] = [], maxTotal = POSTS_PER_SCAN) {
   const custom = (settings.linkedinPostQueries ?? []).map((q) => q.trim()).filter(Boolean);
-  const roles = [...new Set(settings.tracks.flatMap((t) => t.titles))].slice(0, 8);
+  const roles = [...new Set(settings.tracks.flatMap((t) => t.titles))].slice(0, 4);
+  const queries = authorUrls.length ? ["hiring"] : (custom.length ? custom : roles.map((r) => `hiring "${r}"`)).slice(0, 4);
   return {
-    searchQueries: authorUrls.length ? ["hiring", "looking for", "join my team", "forward deployed", "AI manager"] : custom.length ? custom : roles.map((r) => `hiring "${r}"`),
+    searchQueries: queries,
     postedLimit: "24h",
     sortBy: "date",
-    maxPosts: authorUrls.length ? 100 : 200,
-    ...(authorUrls.length ? { authorUrls } : {}),
+    maxPosts: Math.max(5, Math.floor(maxTotal / queries.length)),
+    ...(authorUrls.length ? { authorUrls: authorUrls.slice(0, 50) } : {}),
   };
 }
 
