@@ -42,7 +42,7 @@ export const DEFAULT_TRACKS: Track[] = [
 ];
 
 const rule = (n: number, keywords: string, place: string, extra: Partial<DiscoveryRule> = {}): DiscoveryRule => ({
-  id: `r${n}`, n, keywords, place, postedWithinDays: 14, easyApplyOnly: false, sources: { linkedin: true, indeed: true }, maxResults: 15, enabled: true, ...extra,
+  id: `r${n}`, n, keywords, place, postedWithinDays: 14, easyApplyOnly: false, sources: { linkedin: true, indeed: true }, maxResults: 50, enabled: true, ...extra,
 });
 
 /**
@@ -59,12 +59,12 @@ export const DEFAULT_RULES: DiscoveryRule[] = [
   rule(7, "Data Science Manager", "dfw"),
   rule(8, "AI Solutions Architect", "remote_us"),
   // LinkedIn only, Easy Apply only: every job these find is known to be Easy Apply.
-  rule(9, "Forward Deployed Engineer", "remote_us", { easyApplyOnly: true, maxResults: 50, sources: { linkedin: true, indeed: false } }),
-  rule(10, "AI Engineering Manager", "remote_us", { easyApplyOnly: true, maxResults: 50, sources: { linkedin: true, indeed: false } }),
-  rule(11, "Applied AI Engineer", "remote_us", { easyApplyOnly: true, maxResults: 50, sources: { linkedin: true, indeed: false } }),
-  rule(12, "Machine Learning Manager", "remote_us", { easyApplyOnly: true, maxResults: 50, sources: { linkedin: true, indeed: false } }),
-  rule(13, "AI Solutions Architect", "remote_us", { easyApplyOnly: true, maxResults: 50, sources: { linkedin: true, indeed: false } }),
-  rule(14, "AI Manager", "remote_us", { easyApplyOnly: true, maxResults: 50, sources: { linkedin: true, indeed: false } }),
+  rule(9, "Forward Deployed Engineer", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(10, "AI Engineering Manager", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(11, "Applied AI Engineer", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(12, "Machine Learning Manager", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(13, "AI Solutions Architect", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(14, "AI Manager", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
 ];
 
 export const DEFAULT_SETTINGS: SearchSettings = {
