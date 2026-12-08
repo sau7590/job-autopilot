@@ -61,6 +61,10 @@ export const DEFAULT_RULES: DiscoveryRule[] = [
   // LinkedIn only, Easy Apply only: every job these find is known to be Easy Apply.
   rule(9, "Forward Deployed Engineer", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
   rule(10, "AI Engineering Manager", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(11, "Applied AI Engineer", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(12, "Machine Learning Manager", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(13, "AI Solutions Architect", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
+  rule(14, "AI Manager", "remote_us", { easyApplyOnly: true, sources: { linkedin: true, indeed: false } }),
 ];
 
 export const DEFAULT_SETTINGS: SearchSettings = {

@@ -106,6 +106,15 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
   return out;
 }
 
+/**
+ * A job found by a remote-only search is remote, even when its listing shows the employer's city
+ * (LinkedIn shows "New York City Metropolitan Area" for many remote jobs). Without this the place filter drops them.
+ */
+export function remoteFromRule(job: Job, place: string): Job {
+  if (place !== "remote_us" || job.remote) return job;
+  return { ...job, remote: true, location: /remote/i.test(job.location) ? job.location : `${job.location ? `${job.location} ` : ""}(Remote)`.trim() };
+}
+
 const ATS_SOURCES = new Set<string>(["greenhouse", "lever", "ashby", "workday", "smartrecruiters"]);
 
 export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: SourceRunLog[]; apifyCostUsd: number; careerPages: ScanResult["careerPages"] }> {
@@ -184,10 +193,10 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
     };
     await searchSource("linkedin_jobs", deps.lastLinkedinJobsAt, async (r, hours) =>
       (await runActor(APIFY_ACTORS.linkedinJobs, { urls: [linkedinRuleUrl(r, hours)], scrapeCompany: false, limitPerSource: r.maxResults }, token, fetcher, 600))
-        .map((it) => mapLinkedinJob(it, `rule:${r.id}`)).filter((j): j is Job => !!j));
+        .map((it) => mapLinkedinJob(it, `rule:${r.id}`)).filter((j): j is Job => !!j).map((j) => remoteFromRule(j, r.place)));
     await searchSource("indeed", deps.lastIndeedAt, async (r, hours) =>
       (await runActor(APIFY_ACTORS.indeedJobs, indeedInput(r, hours / 24), token, fetcher, 600))
-        .map((it) => mapIndeedJob(it, `rule:${r.id}`)).filter((j): j is Job => !!j));
+        .map((it) => mapIndeedJob(it, `rule:${r.id}`)).filter((j): j is Job => !!j).map((j) => remoteFromRule(j, r.place)));
     if (s.sources.linkedin_posts) {
       // Recruiters and AI, data and engineering leaders among your 1st-degree connections, best first.
       const authors = postWatchList(deps.connections, 50).map((c) => c.url);

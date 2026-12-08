@@ -60,7 +60,8 @@ export function JobFeed({ rules = [] }: { rules?: DiscoveryRule[] }) {
     return c ? list.filter((j) => j.company.toLowerCase() === c) : list;
   }, [data, filteredQ.data, company]);
   const [statuses, setStatuses] = useState<string[]>(["review", "shortlist"]);
-  const statusSet = useMemo(() => new Set(STATUS_PILLS.filter(([k]) => statuses.includes(k)).flatMap(([, , st]) => st as readonly string[])), [statuses]);
+  // No status picked means every status except Filtered out (an empty list would hide everything, which reads as broken).
+  const statusSet = useMemo(() => new Set(STATUS_PILLS.filter(([k]) => (statuses.length ? statuses.includes(k) : k !== "filtered")).flatMap(([, , st]) => st as readonly string[])), [statuses]);
   const tab = statuses.length === 1 ? (STATUS_PILLS.find(([k]) => k === statuses[0])?.[2][0] ?? "new") : "mixed";
   const [refOnly, setRefOnly] = useState(false);
   const [rule, setRule] = useState("");
@@ -233,6 +234,7 @@ export function JobFeed({ rules = [] }: { rules?: DiscoveryRule[] }) {
             {label}<span className="count">{counts[k] ?? 0}</span>
           </button>
         ))}
+        {!statuses.length && <span className="small muted">None picked: showing every status except Filtered out.</span>}
       </div>
       <div className="pills">
         <span className="label">Show</span>

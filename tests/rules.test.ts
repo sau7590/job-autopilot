@@ -60,3 +60,18 @@ describe("discovery rules", () => {
     expect(r.apifyCostUsd).toBeCloseTo(0.02);
   });
 });
+
+import { remoteFromRule } from "@/agents/orchestrator";
+import { applyRules as applyRulesForRemote } from "@/agents/filter";
+describe("remote searches", () => {
+  it("keeps a job from a remote-only search even when the listing shows a city", () => {
+    const j = { id: "linkedin_jobs:1", source: "linkedin_jobs" as const, sourceId: "1", title: "Senior Manager, AI Engineering", company: "Acme",
+      location: "New York City Metropolitan Area", remote: false, url: "https://x", description: "Full-time.", postedAt: new Date().toISOString() };
+    expect(applyRulesForRemote([j], DEFAULT_SETTINGS).kept).toHaveLength(0);
+    const r = remoteFromRule(j, "remote_us");
+    expect(r.remote).toBe(true);
+    expect(r.location).toBe("New York City Metropolitan Area (Remote)");
+    expect(applyRulesForRemote([r], DEFAULT_SETTINGS).kept).toHaveLength(1);
+    expect(remoteFromRule(j, "dfw").remote).toBe(false);
+  });
+});
