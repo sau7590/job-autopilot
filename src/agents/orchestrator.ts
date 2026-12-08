@@ -3,7 +3,7 @@ import type { Fetcher } from "@/lib/http";
 import { fetchGreenhouse } from "./sources/greenhouse";
 import { fetchLever } from "./sources/lever";
 import { fetchAshby } from "./sources/ashby";
-import { APIFY_ACTORS, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor as runApifyActor, ApifyCreditError, linkedinRuleUrl, indeedInput, mapIndeedJob, placeLabel } from "./sources/apify";
+import { APIFY_ACTORS, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor as runApifyActor, ApifyCreditError, POSTS_PER_SCAN, linkedinRuleUrl, indeedInput, mapIndeedJob, placeLabel } from "./sources/apify";
 import { DEFAULT_RULES } from "@/config/defaults";
 import { enrichFromPage, readCareerSite, type Extractor, type PageCache } from "./careerSite";
 import { fetchWorkday } from "./sources/workday";
@@ -190,14 +190,16 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
         .map((it) => mapIndeedJob(it, `rule:${r.id}`)).filter((j): j is Job => !!j));
     if (s.sources.linkedin_posts) {
       // Recruiters and AI, data and engineering leaders among your 1st-degree connections, best first.
-      const authors = postWatchList(deps.connections, 200).map((c) => c.url);
+      const authors = postWatchList(deps.connections, 50).map((c) => c.url);
+      // The scan's post budget (linkedinPostsPerScan, default 100) is split between your connections and public posts.
+      const postBudget = s.linkedinPostsPerScan ?? POSTS_PER_SCAN;
       // Your own connections first: their posts are warm leads.
       const runs: [string, string[]][] = [];
       if (authors.length) runs.push([`hiring posts by ${authors.length} of your 1st-degree connections, last 24h`, authors]);
       runs.push(["public hiring posts matching your searches, last 24h", []]);
       for (const [target, who] of runs) {
         if (overBudget()) { skipBudget("linkedin_posts"); break; }
-        const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, who), token, fetcher));
+        const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, who, authors.length ? Math.ceil(postBudget / 2) : postBudget), token, fetcher));
         const ruleId = who.length ? "posts:connections" : "posts:public";
         const mapped = (items ?? []).map((it) => mapLinkedinPost(it)).filter((j): j is Job => !!j).map((j) => ({ ...j, ruleId }));
         logs.push({ source: "linkedin_posts", target, ok: !error, count: mapped.length, error, ms });

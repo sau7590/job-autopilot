@@ -1,6 +1,6 @@
 import { notFullTime, notInUs } from "@/agents/filter";
 import { checkedRecently, discoverBoard, noBoardNote } from "@/agents/discover";
-import type { SearchSettings, SourceName, WatchCompany } from "@/lib/types";
+import type { SearchSettings, WatchCompany } from "@/lib/types";
 /**
  * Background worker: one scan for every user. Runs hourly from GitHub Actions
  * (see .github/workflows/scan.yml), so long scans are not limited by web hosting timeouts.
@@ -14,6 +14,9 @@ import { claudeExtractor } from "@/agents/careerSite";
 import { classifyCompanies } from "@/agents/expand";
 import { contactsAt, networkCompanies } from "@/agents/referrals";
 import { makeClaude } from "@/lib/claude";
+import { limitSources } from "@/lib/sourceGroups";
+import { runTest } from "@/cli/testRun";
+import { fetchApifyUsage } from "@/agents/apifyAccount";
 
 function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
   console.log(`\n=== user ${userId} ===`);
@@ -137,17 +140,6 @@ async function expandWatchlist(db: ReturnType<typeof serviceClient>, u: Awaited<
   console.log(`network watchlist: judged ${Math.min(todo.length, limit)} employers, added ${added} to the companies we watch`);
 }
 
-/** A manual scan can be limited to some sources: linkedin, indeed, ats (company job boards and career sites), posts. */
-const SOURCE_GROUPS: Record<string, SourceName[]> = {
-  linkedin: ["linkedin_jobs"], indeed: ["indeed"], posts: ["linkedin_posts"],
-  ats: ["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "career_pages"],
-};
-function limitSources(s: SearchSettings, groups: string[]): SearchSettings {
-  if (!groups.length) return s;
-  const allowed = new Set(groups.flatMap((g) => SOURCE_GROUPS[g] ?? []));
-  return { ...s, sources: Object.fromEntries(Object.entries(s.sources).map(([k, v]) => [k, v && allowed.has(k as SourceName)])) as SearchSettings["sources"] };
-}
-
 async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
@@ -158,11 +150,17 @@ async function main() {
   const failures: string[] = [];
   console.log(`models: scorer ${process.env.SCORER_MODEL || "claude-opus-5-5 (default)"}, writer ${process.env.CLAUDE_MODEL || "claude-opus-5-5 (default)"}; Anthropic key ${process.env.ANTHROPIC_API_KEY ? "set" : "MISSING"}; Apify token ${process.env.APIFY_TOKEN ? "set" : "MISSING"}`);
   const manual = process.env.SCAN_TRIGGER === "manual";
+  const test = process.env.SCAN_TRIGGER === "test";
   const onlyUser = process.env.SCAN_USER?.trim();
   const groups = (process.env.SCAN_SOURCES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   const force = !!process.env.FORCE_SCAN || manual;
   const users = (await loadUsers(db)).filter((u) => !onlyUser || u.userId === onlyUser);
   for (const u of users) {
+    if (test) {
+      if (!Object.keys(u.resumes).length) { console.log(`::warning::skip ${u.userId}: no resume saved yet`); continue; }
+      await runTest(db, u, groups);
+      continue;
+    }
     if (!force && u.settings.autoScan === false) {
       console.log(`skip ${u.userId}: scheduled scans are off (manual scans only)`);
       continue;
@@ -203,8 +201,13 @@ async function main() {
     await saveScan(db, u.userId, result, u.settings.scoreThreshold, {
       trigger: manual ? "manual" : "scheduled",
       sources: Object.entries(settings.sources).filter(([, on]) => on).map(([k]) => k),
-      llmTokens: scorer.usage,
+      llmTokens: { ...scorer.usage, model: process.env.SCORER_MODEL || "claude-opus-5-5" },
     });
+    // Apify's own count of this month's usage and the plan limit, for the Costs tab.
+    if (process.env.APIFY_TOKEN) {
+      const usage = await fetchApifyUsage(process.env.APIFY_TOKEN).catch(() => null);
+      if (usage) await db.from("scan_runs").update({ apify_usage: usage }).eq("user_id", u.userId).eq("started_at", result.startedAt);
+    }
     await recordWatchlistHealth(db, u.userId, result.logs).catch((e) => console.warn(`Watchlist health not saved: ${e.message}`));
     await saveCareerPages(db, u.userId, result.careerPages).catch((e) => console.warn(`Careers pages not remembered: ${e.message}`));
     const refs = await refreshReferrals(db, u.userId, u.connections, contactsAt).catch((e) => { console.warn(`Referrals not refreshed: ${e.message}`); return 0; });

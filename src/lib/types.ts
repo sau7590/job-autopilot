@@ -104,6 +104,8 @@ export interface SearchSettings {
   autoScan?: boolean;
   /** Most LinkedIn job results one run may return (about $0.002 each). */
   linkedinJobsMaxResults: number;
+  /** Most LinkedIn hiring posts one scan reads (about $0.002 each), split between your connections and public posts. */
+  linkedinPostsPerScan?: number;
   /** Apify spend cap per calendar month (USD). Apify runs stop for the month once reached; 0 turns Apify off. */
   apifyMonthlyBudgetUsd: number;
   sources: Record<SourceName, boolean>;

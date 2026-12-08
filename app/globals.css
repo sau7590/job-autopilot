@@ -104,3 +104,17 @@ details.rule .metrics { margin-left:auto; display:flex; gap:14px; font-size:13px
 .done-row td { opacity:.55; }
 .done-row td strong { text-decoration: line-through; }
 details.rule .rule-body { padding:10px 0 4px; }
+
+/* Costs and test run */
+:root { --series1:#2f5bd3; --series2:#0f8b8d; }
+@media (prefers-color-scheme: dark) { :root { --series1:#7d9cff; --series2:#4fc3c5; } }
+.swatch { display:inline-block; width:10px; height:10px; border-radius:2px; vertical-align:middle; }
+.s1 { background:var(--series1); } .s2 { background:var(--series2); }
+.cols { display:flex; align-items:flex-end; gap:2px; height:140px; border-bottom:1px solid var(--line); }
+.cols .col { flex:1; height:100%; display:flex; flex-direction:column; justify-content:flex-end; gap:2px; }
+.cols .col:hover { opacity:.8; }
+.cols .seg { width:100%; min-height:0; }
+.cols .seg.s1 { border-radius:0; } .cols .seg:first-child { border-radius:4px 4px 0 0; }
+.meter { height:10px; background:var(--line); border-radius:99px; overflow:hidden; margin:8px 0; }
+.meter > div { height:100%; background:var(--series1); border-radius:99px; }
+.warn { color:var(--warn); }
