@@ -128,7 +128,8 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
   const { settings: s, fetcher } = deps;
   const pr = deps.progress ?? noProgress;
   // Why a step didn't run: unticked on Run scan now, or switched off under Settings > Sources and cadence.
-  const offNote = (group: string) => deps.pickedGroups?.length && !deps.pickedGroups.includes(group)
+  const picked = (group: string) => !deps.pickedGroups?.length || deps.pickedGroups.includes(group) || ((group === "boards" || group === "sites") && deps.pickedGroups.includes("ats"));
+  const offNote = (group: string) => !picked(group)
     ? "not ticked on Run scan now for this scan" : "switched off in Settings > Sources and cadence";
   const logs: SourceRunLog[] = [];
   const jobs: Job[] = [];
@@ -140,7 +141,7 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
 
   const atsCompanies = deps.watchlist.filter((c) => c.ats !== "other" && s.sources[c.ats] !== false);
   if (atsCompanies.length) pr.set("boards", { status: "running", done: 0, total: atsCompanies.length, jobs: 0 });
-  else pr.set("boards", { status: "skipped", note: deps.watchlist.some((c) => c.ats !== "other") && !Object.entries(s.sources).some(([k, on]) => on && k !== "career_pages" && ["greenhouse", "lever", "ashby", "workday", "smartrecruiters"].includes(k)) ? offNote("ats") : "no job-board companies on your watchlist" });
+  else pr.set("boards", { status: "skipped", note: deps.watchlist.some((c) => c.ats !== "other") && !Object.entries(s.sources).some(([k, on]) => on && k !== "career_pages" && ["greenhouse", "lever", "ashby", "workday", "smartrecruiters"].includes(k)) ? offNote("boards") : "no job-board companies on your watchlist" });
   await pool(atsCompanies, deps.concurrency ?? 8, async (c) => {
     const fn = atsFns[c.ats as keyof typeof atsFns];
     const [res, ms, error] = await timed(() => fn(c, fetcher));
@@ -169,7 +170,7 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       pr.add("career_pages", 1, r?.jobs.length ?? 0);
     });
     pr.set("career_pages", { status: "done" });
-  } else pr.set("career_pages", { status: "skipped", note: !s.sources.career_pages ? offNote("ats") : "no website-only companies on your watchlist" });
+  } else pr.set("career_pages", { status: "skipped", note: !s.sources.career_pages ? offNote("sites") : "no website-only companies on your watchlist" });
 
   let apifyCost = 0;
   const budget = s.apifyMonthlyBudgetUsd ?? 10;

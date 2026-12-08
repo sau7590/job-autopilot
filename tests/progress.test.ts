@@ -51,3 +51,14 @@ describe("scan progress", () => {
     expect(step("scoring").done).toBe(step("scoring").total);
   });
 });
+
+describe("scan one source at a time", () => {
+  it("boards and sites split the company sources; ats keeps both", async () => {
+    const { limitSources } = await import("@/lib/sourceGroups");
+    const on = (g: string[]) => Object.entries(limitSources(DEFAULT_SETTINGS, g).sources).filter(([, v]) => v).map(([k]) => k).sort();
+    expect(on(["sites"])).toEqual(["career_pages"]);
+    expect(on(["boards"])).not.toContain("career_pages");
+    expect(on(["boards"])).toContain("greenhouse");
+    expect(on(["ats"])).toEqual([...on(["boards"]), "career_pages"].sort());
+  });
+});

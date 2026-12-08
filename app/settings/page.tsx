@@ -5,8 +5,6 @@ import { api, apiGet, apiUpload, supabase } from "@/lib/browser";
 import { useData } from "@/ui/hooks";
 import { ListEditor } from "@/ui/ListEditor";
 import { LinkedinStatus } from "@/ui/LinkedinStatus";
-import { RunScan } from "@/ui/RunScan";
-import { ScanProgress } from "@/ui/ScanProgress";
 import { DEFAULT_SETTINGS, DEFAULT_WATCHLIST } from "@/config/defaults";
 import { normCompany, parseCompanyFollows, parseConnectionsCsv } from "@/agents/referrals";
 import type { SearchSettings, SourceName } from "@/lib/types";
@@ -166,8 +164,7 @@ export default function Settings() {
     <>
       <h1>Settings</h1>
       <p className="muted">One page for everything that controls discovery: roles, places, filters, sources, scoring, budget, resumes, your network and the companies we watch. Applies to every source. Gmail and application tools are on <a href="/applications">Applications &amp; Inbox</a>; search rules are on <a href="/sources">Discovery Rules</a>.</p>
-      <RunScan />
-      <ScanProgress />
+      <p className="small muted">Run scans, one source or all, from <a href="/">Command Center</a>.</p>
       {msg && <div className="card">{msg}</div>}
 
       <h2>Roles</h2>
