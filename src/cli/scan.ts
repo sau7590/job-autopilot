@@ -199,14 +199,18 @@ async function main() {
         lastRuleRunAt[`${l.source}:${l.ruleId}`] ??= r.started_at;
       }
       const settings = limitSources(u.settings, manual ? groups : []);
+      // Growing the watchlist and finding job boards only helps the company sources, so a LinkedIn- or Indeed-only scan skips it.
+      const companySources = !manual || !groups.length || groups.some((g) => ["ats", "boards", "sites"].includes(g));
       progress.set("prepare", { status: "running" });
-      await expandWatchlist(db, u).catch((e) => console.warn(`Network watchlist step failed: ${e.message}`));
-      await discoverBoards(db, u).catch((e) => console.warn(`Board discovery failed: ${e.message}`));
+      if (companySources) {
+        await expandWatchlist(db, u).catch((e) => console.warn(`Network watchlist step failed: ${e.message}`));
+        await discoverBoards(db, u).catch((e) => console.warn(`Board discovery failed: ${e.message}`));
+      }
       await cleanQueue(db, u.userId, u.settings).catch((e) => console.warn(`Queue cleanup failed: ${e.message}`));
       const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
       const { data: monthRuns } = await db.from("scan_runs").select("apify_cost_usd").eq("user_id", u.userId).gte("started_at", monthStart.toISOString());
       const apifySpentThisMonthUsd = (monthRuns ?? []).reduce((a, r) => a + Number(r.apify_cost_usd ?? 0), 0);
-      progress.set("prepare", { status: "done" });
+      progress.set("prepare", { status: "done", ...(companySources ? {} : { note: "network companies and new job boards are only checked when company sources run" }) });
       const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
       const result = await runScan({
         settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, knownIds: u.knownIds, backlog: u.backlog, apifySpentThisMonthUsd, scorer,

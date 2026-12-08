@@ -71,7 +71,7 @@ export default function CommandCenter() {
         {(last?.passed_all ?? last?.passed_rules ?? 0).toLocaleString()} fit your filters (US, full-time, posted in the last {settings.maxPostingAgeDays} days),{" "}
         {last?.scored ?? 0} new ones scored. <a href="/sources">Scan details</a>
       </p>
-      <RunScan compact />
+      <RunScan />
       <ScanProgress />
 
       <div className="grid" style={{ marginTop: 12 }}>

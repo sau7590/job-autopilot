@@ -5,6 +5,17 @@ import { overallShare, type ProgressStep, type ScanProgress as Progress } from "
 import { refreshAll } from "@/ui/hooks";
 
 const STARTED_EVENT = "jobs-autopilot:scan-started";
+/** Fired with { running } whenever a scan starts or stops, so the Run buttons can wait. */
+export const SCAN_STATE_EVENT = "jobs-autopilot:scan-state";
+const STEP_GROUP: Partial<Record<ProgressStep["key"], string>> = { boards: "boards", career_pages: "sites", linkedin_jobs: "linkedin", indeed: "indeed", linkedin_posts: "posts" };
+/** Why a step was skipped, worked out again from the sources the scan was asked for (older scans saved a vaguer note). */
+function skipNote(s: ProgressStep, picked?: string[]): string | undefined {
+  const g = STEP_GROUP[s.key];
+  if (s.status !== "skipped" || !g || !picked?.length) return s.note;
+  const was = picked.includes(g) || ((g === "boards" || g === "sites") && picked.includes("ats"));
+  if (!was) return "not ticked for this scan (it ran other sources only)";
+  return s.note === "not picked for this scan, or turned off in Settings" ? "switched off in Settings > Sources and cadence" : s.note;
+}
 /** Tells the progress card that a scan was just asked for, so it shows "starting" and checks often. */
 export function scanStarted() { if (typeof window !== "undefined") window.dispatchEvent(new Event(STARTED_EVENT)); }
 
@@ -18,7 +29,7 @@ const took = (a?: string, b?: string) => {
   const s = Math.round((new Date(b).getTime() - new Date(a).getTime()) / 1000);
   return s < 90 ? `${s}s` : `${Math.round(s / 60)} min`;
 };
-const GROUP_LABEL: Record<string, string> = { linkedin: "LinkedIn jobs", indeed: "Indeed", ats: "Company job boards and career sites", posts: "LinkedIn hiring posts" };
+const GROUP_LABEL: Record<string, string> = { linkedin: "LinkedIn job searches", indeed: "Indeed", ats: "Company job boards and career sites", boards: "Company job boards", sites: "Company career sites", posts: "LinkedIn hiring posts" };
 const ICON: Record<ProgressStep["status"], string> = { waiting: "○", running: "◐", done: "✓", skipped: "–", failed: "✕" };
 
 /** A running scan is one updated in the last 10 minutes that hasn't finished (a worker that died stops updating). */
@@ -63,6 +74,8 @@ export function ScanProgress() {
     return () => window.removeEventListener(STARTED_EVENT, onStart);
   }, [load]);
   useEffect(() => { if (running) setOpen(true); }, [running]);
+  const busy = running || waitingToStart;
+  useEffect(() => { window.dispatchEvent(new CustomEvent(SCAN_STATE_EVENT, { detail: { running: busy } })); }, [busy]);
 
   if (!p && !waitingToStart) return null;
   const share = waitingToStart ? 0 : p ? overallShare(p) : 0;
@@ -110,7 +123,7 @@ export function ScanProgress() {
                 <tr key={s.key} className={`step-${s.status}`}>
                   <td>
                     <span className={s.status === "done" ? "ok" : s.status === "failed" ? "err" : "muted"} aria-hidden>{ICON[s.status]}</span> {s.label}
-                    {s.note && <div className="muted">{s.note}</div>}
+                    {skipNote(s, p.sources) && <div className="muted">{skipNote(s, p.sources)}</div>}
                   </td>
                   <td>
                     {s.status === "running" || s.status === "done" ? (
