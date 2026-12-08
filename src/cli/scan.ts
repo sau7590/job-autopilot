@@ -184,7 +184,7 @@ async function main() {
     const progress = new ProgressTracker(manual ? "manual" : "scheduled", async (p) => {
       const { error } = await db.from("scan_live").upsert({ user_id: u.userId, progress: p, updated_at: p.updatedAt });
       if (error) throw new Error(error.message);
-    });
+    }, 3000, undefined, manual ? groups : []);
     try {
       const { data: recent } = await db.from("scan_runs").select("started_at, source_logs").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(30);
       const lastRan = (source: string) => (recent ?? []).find((r) => (r.source_logs ?? []).some((l: { source: string; ok: boolean; target: string }) =>
@@ -222,6 +222,8 @@ async function main() {
       await saveCareerPages(db, u.userId, result.careerPages).catch((e) => console.warn(`Careers pages not remembered: ${e.message}`));
       const refs = await refreshReferrals(db, u.userId, u.connections, contactsAt).catch((e) => { console.warn(`Referrals not refreshed: ${e.message}`); return 0; });
       if (refs) console.log(`referral contacts updated on ${refs} jobs`);
+      progress.summarize({ fetched: result.fetched, newJobs: result.newJobs, passed: result.passedRules, scored: result.scored.length,
+        strong: result.scored.filter((x) => x.score >= 70).length, waiting: result.pending.length });
       progress.set("saving", { status: "done" });
       await progress.finish();
       report(u.userId, result);

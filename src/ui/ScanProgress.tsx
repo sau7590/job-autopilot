@@ -18,6 +18,7 @@ const took = (a?: string, b?: string) => {
   const s = Math.round((new Date(b).getTime() - new Date(a).getTime()) / 1000);
   return s < 90 ? `${s}s` : `${Math.round(s / 60)} min`;
 };
+const GROUP_LABEL: Record<string, string> = { linkedin: "LinkedIn jobs", indeed: "Indeed", ats: "Company job boards and career sites", posts: "LinkedIn hiring posts" };
 const ICON: Record<ProgressStep["status"], string> = { waiting: "○", running: "◐", done: "✓", skipped: "–", failed: "✕" };
 
 /** A running scan is one updated in the last 10 minutes that hasn't finished (a worker that died stops updating). */
@@ -71,7 +72,7 @@ export function ScanProgress() {
   let headline: string;
   if (waitingToStart) headline = "Scan requested. Waiting for it to start (usually under a minute)…";
   else if (running) headline = `Scan running: ${Math.round(share * 100)}%${current ? ` · now: ${current}` : ""}`;
-  else if (p?.finishedAt && !p.error) headline = `Last scan finished ${ago(p.finishedAt)} (took ${took(p.startedAt, p.finishedAt)}) · ${found.toLocaleString()} jobs found`;
+  else if (p?.finishedAt && !p.error) headline = `Last scan finished ${ago(p.finishedAt)} (took ${took(p.startedAt, p.finishedAt)})`;
   else if (p?.error) headline = `Last scan stopped with an error ${ago(p.finishedAt)}`;
   else headline = `Last scan stopped responding ${ago(p?.updatedAt)}`;
 
@@ -87,6 +88,18 @@ export function ScanProgress() {
         </div>
       )}
       {p?.error && <div className="small err" style={{ marginTop: 6 }}>{p.error}</div>}
+      {p && !waitingToStart && (
+        <div className="small" style={{ marginTop: 6 }}>
+          {p.sources?.length ? <span className="muted">Sources picked: {p.sources.map((x) => GROUP_LABEL[x] ?? x).join(", ")}. </span> : null}
+          {p.summary ? (
+            <>
+              <strong>{p.summary.newJobs.toLocaleString()} new jobs</strong> never seen before · {p.summary.passed.toLocaleString()} new ones fit your filters ·{" "}
+              {p.summary.scored.toLocaleString()} scored ({p.summary.strong} at 70+){p.summary.waiting ? ` · ${p.summary.waiting} wait for the next scan` : ""}
+              <span className="muted"> · {p.summary.fetched.toLocaleString()} openings read in total</span>
+            </>
+          ) : running ? <span className="muted">{found.toLocaleString()} openings read so far</span> : null}
+        </div>
+      )}
       {open && p && !waitingToStart && (
         <table className="small" style={{ marginTop: 10 }}>
           <thead><tr><th>Step</th><th style={{ width: "34%" }}>Progress</th><th>Jobs</th><th>Time</th></tr></thead>
