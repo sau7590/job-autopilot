@@ -93,7 +93,7 @@ export default function Sources() {
   const edit = (id: string, patch: Partial<DiscoveryRule>) => { setRules((rs) => rs!.map((r) => (r.id === id ? { ...r, ...patch } : r))); setDirty(true); setMsg(""); };
   const add = () => {
     const n = Math.max(0, ...rules!.map((r) => r.n), ...rules!.map((r) => Number(r.id.replace(/^r/, "")) || 0)) + 1;
-    const r: DiscoveryRule = { id: `r${n}`, n, keywords: "", place: "remote_us", postedWithinDays: 7, easyApplyOnly: false, sources: { linkedin: true, indeed: true }, maxResults: 15, enabled: true };
+    const r: DiscoveryRule = { id: `r${n}`, n, keywords: "", place: "remote_us", postedWithinDays: 14, easyApplyOnly: false, sources: { linkedin: true, indeed: true }, maxResults: 15, enabled: true };
     setRules([...rules!, r]); setOpen(r.id); setDirty(true);
   };
   const remove = (id: string) => { setRules(rules!.filter((r) => r.id !== id)); setDirty(true); };
@@ -120,7 +120,7 @@ export default function Sources() {
       else {
         const rs: DiscoveryRule[] = settings.discoveryRules ?? DEFAULT_RULES;
         const n = Math.max(0, ...rs.map((r) => r.n)) + 1;
-        settings.discoveryRules = [...rs, { id: `r${n}`, n, keywords: s.value, place: "remote_us", postedWithinDays: 7, easyApplyOnly: false, sources: { linkedin: true, indeed: true }, maxResults: 15, enabled: true }];
+        settings.discoveryRules = [...rs, { id: `r${n}`, n, keywords: s.value, place: "remote_us", postedWithinDays: 14, easyApplyOnly: false, sources: { linkedin: true, indeed: true }, maxResults: 15, enabled: true }];
         setRules(settings.discoveryRules); setSaved(JSON.stringify(settings.discoveryRules));
       }
       await supabase().from("profiles").update({ settings }).eq("user_id", p!.user_id);

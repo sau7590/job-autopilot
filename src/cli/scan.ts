@@ -191,6 +191,12 @@ async function main() {
         l.source === source && l.ok && !l.target.startsWith("skipped")))?.started_at ?? null;
       // A manual scan that includes LinkedIn or Indeed runs them now; their look-back still starts at the last run, so nothing is paid for twice.
       const lastLinkedinJobsAt = lastRan("linkedin_jobs"), lastIndeedAt = lastRan("indeed");
+      // Per rule: newest scan where that rule's search succeeded (recent is newest first).
+      const lastRuleRunAt: Record<string, string> = {};
+      for (const r of recent ?? []) for (const l of (r.source_logs ?? []) as { source: string; ok: boolean; target: string; ruleId?: string }[]) {
+        if (!l.ruleId || !l.ok || l.target.startsWith("skipped")) continue;
+        lastRuleRunAt[`${l.source}:${l.ruleId}`] ??= r.started_at;
+      }
       const settings = limitSources(u.settings, manual ? groups : []);
       progress.set("prepare", { status: "running" });
       await expandWatchlist(db, u).catch((e) => console.warn(`Network watchlist step failed: ${e.message}`));
@@ -203,7 +209,7 @@ async function main() {
       const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
       const result = await runScan({
         settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, knownIds: u.knownIds, backlog: u.backlog, apifySpentThisMonthUsd, scorer,
-        lastLinkedinJobsAt, lastIndeedAt, forceSearch: force,
+        lastLinkedinJobsAt, lastIndeedAt, lastRuleRunAt, forceSearch: force,
         careerCache: u.careerCache, careerExtractor: claudeExtractor(makeClaude()), maxCareerPagesByClaude: Number(process.env.CAREER_PAGES_BY_CLAUDE ?? 15),
         apifyToken: process.env.APIFY_TOKEN, progress, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
       });

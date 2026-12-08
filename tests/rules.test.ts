@@ -83,3 +83,17 @@ describe("dedupe", () => {
     expect(dedupeIds([a, { ...a, location: "NYC (Remote)", remote: true }])).toHaveLength(1);
   });
 });
+
+describe("dedupe across sites", () => {
+  it("treats Remote - United States and United States as the same place and keeps the newest posted date", async () => {
+    const { dedupe } = await import("@/agents/filter");
+    const base = { company: "Reddit", title: "Senior Forward Deployed Engineer (AI Enablement)", url: "u", description: "", remote: true } as const;
+    const gh = { ...base, id: "greenhouse:reddit:1", source: "greenhouse", sourceId: "1", location: "Remote - United States", postedAt: "2026-10-19T00:00:00Z" };
+    const li = { ...base, id: "linkedin_jobs:9", source: "linkedin_jobs", sourceId: "9", company: "Reddit, Inc.", location: "United States", postedAt: "2026-12-06T00:00:00Z" };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const out = dedupe([gh, li] as any);
+    expect(out).toHaveLength(1);
+    expect(out[0].source).toBe("greenhouse");
+    expect(out[0].postedAt).toBe("2026-12-06T00:00:00Z");
+  });
+});

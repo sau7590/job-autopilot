@@ -3,7 +3,8 @@ import type { Job, SearchSettings } from "@/lib/types";
 export function normalizeKey(job: Pick<Job, "company" | "title" | "location">): string {
   const clean = (s: string) =>
     s.toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\b(inc|llc|corp|corporation|co)\b/g, "").replace(/\s+/g, " ").trim();
-  const loc = clean(job.location).split(" ").slice(0, 2).join(" ");
+  // "Remote - United States", "United States", "USA (Remote)" are the same place: the whole country.
+  const loc = clean(job.location).replace(/\b(remote|hybrid|on site|onsite|united states|of america|usa|us|anywhere)\b/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 2).join(" ") || "us";
   return `${clean(job.company)}|${clean(job.title)}|${loc}`;
 }
 
@@ -17,7 +18,12 @@ export function dedupe(jobs: Job[]): Job[] {
   for (const job of byId.values()) {
     const key = normalizeKey(job);
     const prev = best.get(key);
-    if (!prev || (rank[job.source] ?? 9) < (rank[prev.source] ?? 9)) best.set(key, job);
+    if (!prev) { best.set(key, job); continue; }
+    const keep = (rank[job.source] ?? 9) < (rank[prev.source] ?? 9) ? job : prev;
+    const other = keep === job ? prev : job;
+    // A repost elsewhere (often LinkedIn) means the opening is still live: keep the newest posted date of the copies.
+    const newer = other.postedAt && (!keep.postedAt || other.postedAt > keep.postedAt) ? { postedAt: other.postedAt } : {};
+    best.set(key, { ...keep, ...newer });
   }
   return [...best.values()];
 }

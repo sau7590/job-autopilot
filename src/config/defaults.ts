@@ -42,7 +42,7 @@ export const DEFAULT_TRACKS: Track[] = [
 ];
 
 const rule = (n: number, keywords: string, place: string, extra: Partial<DiscoveryRule> = {}): DiscoveryRule => ({
-  id: `r${n}`, n, keywords, place, postedWithinDays: 7, easyApplyOnly: false, sources: { linkedin: true, indeed: true }, maxResults: 15, enabled: true, ...extra,
+  id: `r${n}`, n, keywords, place, postedWithinDays: 14, easyApplyOnly: false, sources: { linkedin: true, indeed: true }, maxResults: 15, enabled: true, ...extra,
 });
 
 /**
