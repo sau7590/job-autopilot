@@ -82,6 +82,8 @@ export function buildChecks(r: ScanResult, s: SearchSettings, ran: Set<string>, 
     const label = SOURCE_LABEL[src];
     const group = "Sources";
     if (!ran.has(src)) { checks.push({ key: src, group, label, status: "skip", detail: "Not part of this test (unticked, or turned off in Settings)." }); continue; }
+    const rateLimited = logs.length > 0 && logs.every((l) => !l.ok && /\b429\b/.test(l.error ?? ""));
+    if (rateLimited) { checks.push({ key: src, group, label, status: "warn", detail: `${logs.map((l) => l.target).join(", ")}: the site asked us to slow down (429). This is usually temporary; the next scan retries.` }); continue; }
     if (!logs.length) {
       checks.push({ key: src, group, label, status: skipped ? "warn" : "skip", detail: skipped?.target ?? "Nothing to check: no company or rule uses this source." });
       continue;
@@ -136,12 +138,15 @@ export function buildChecks(r: ScanResult, s: SearchSettings, ran: Set<string>, 
 
   // Referrals: matching works when sample companies or watched companies have contacts.
   const withContacts = jobs.filter((x) => contactsAt(x.job.company, connections).length);
+  const companies = new Set(jobs.map((x) => x.job.company.toLowerCase()));
+  const known = new Set(withContacts.map((x) => x.job.company.toLowerCase()));
+  const oneEach = [...new Map(withContacts.map((x) => [x.job.company.toLowerCase(), x])).values()];
   checks.push({
     key: "referrals", group: "Referrals", label: "Referral matching",
     status: !connections.length ? "warn" : "pass",
     detail: !connections.length ? "No LinkedIn connections loaded. Upload Connections.csv in Settings." :
-      `${connections.length.toLocaleString()} connections loaded. ${withContacts.length} of ${jobs.length} sample jobs are at a company where you know someone.`,
-    samples: withContacts.slice(0, 3).map((x) => sampleOf(x.job, `knows ${contactsAt(x.job.company, connections).slice(0, 2).map((c) => `${c.firstName} ${c.lastName}`).join(", ")}`)),
+      `${connections.length.toLocaleString()} connections loaded. You know someone at ${known.size} of the ${companies.size} companies in this sample (${withContacts.length} of ${jobs.length} jobs).`,
+    samples: oneEach.slice(0, 3).map((x) => sampleOf(x.job, `knows ${contactsAt(x.job.company, connections).slice(0, 2).map((c) => `${c.firstName} ${c.lastName}`).join(", ")}`)),
   });
   return checks;
 }

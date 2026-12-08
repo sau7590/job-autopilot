@@ -3,7 +3,7 @@ import type { Fetcher } from "@/lib/http";
 import { fetchGreenhouse } from "./sources/greenhouse";
 import { fetchLever } from "./sources/lever";
 import { fetchAshby } from "./sources/ashby";
-import { APIFY_ACTORS, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor as runApifyActor, ApifyCreditError, POSTS_PER_SCAN, linkedinRuleUrl, indeedInput, mapIndeedJob, placeLabel } from "./sources/apify";
+import { APIFY_ACTORS, linkedinPostsInput, mapLinkedinJob, mapLinkedinPost, runActor as runApifyActor, ApifyCreditError, POSTS_PER_SCAN, POST_AUTHORS_PER_RUN, linkedinRuleUrl, indeedInput, mapIndeedJob, placeLabel } from "./sources/apify";
 import { DEFAULT_RULES } from "@/config/defaults";
 import { enrichFromPage, readCareerSite, type Extractor, type PageCache } from "./careerSite";
 import { fetchWorkday } from "./sources/workday";
@@ -195,11 +195,15 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       const postBudget = s.linkedinPostsPerScan ?? POSTS_PER_SCAN;
       // Your own connections first: their posts are warm leads.
       const runs: [string, string[]][] = [];
-      if (authors.length) runs.push([`hiring posts by ${authors.length} of your 1st-degree connections, last 24h`, authors]);
+      for (let i = 0; i < authors.length; i += POST_AUTHORS_PER_RUN) {
+        const who = authors.slice(i, i + POST_AUTHORS_PER_RUN);
+        runs.push([`hiring posts by connections ${i + 1}-${i + who.length} of ${authors.length}, last 24h`, who]);
+      }
+      const connectionRuns = runs.length;
       runs.push(["public hiring posts matching your searches, last 24h", []]);
       for (const [target, who] of runs) {
         if (overBudget()) { skipBudget("linkedin_posts"); break; }
-        const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, who, authors.length ? Math.ceil(postBudget / 2) : postBudget), token, fetcher));
+        const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, who, !authors.length ? postBudget : who.length ? Math.max(5, Math.floor(postBudget / 2 / connectionRuns)) : Math.ceil(postBudget / 2)), token, fetcher));
         const ruleId = who.length ? "posts:connections" : "posts:public";
         const mapped = (items ?? []).map((it) => mapLinkedinPost(it)).filter((j): j is Job => !!j).map((j) => ({ ...j, ruleId }));
         logs.push({ source: "linkedin_posts", target, ok: !error, count: mapped.length, error, ms });
