@@ -116,7 +116,7 @@ describe("LinkedIn hiring posts", () => {
     expect(pub.searchQueries.length * pub.maxPosts).toBeLessThanOrEqual(100);
     const many = Array.from({ length: 80 }, (_, i) => `https://linkedin.com/in/p${i}`);
     expect(linkedinPostsInput(DEFAULT_SETTINGS, many, 50)).toMatchObject({ searchQueries: ["hiring"], maxPosts: 50 });
-    expect(linkedinPostsInput(DEFAULT_SETTINGS, many).authorUrls).toHaveLength(50);
+    expect(linkedinPostsInput(DEFAULT_SETTINGS, many).authorUrls).toHaveLength(10);
   });
 });
 

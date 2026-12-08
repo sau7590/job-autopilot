@@ -220,10 +220,12 @@ export function mapLinkedinJob(item: Item, ruleId?: string): Job | null {
  */
 /** Most posts one scan reads in total (public and connections), about $0.002 each. */
 export const POSTS_PER_SCAN = 100;
+/** harvestapi~linkedin-post-search rejects more than 10 authorUrls in one run. */
+export const POST_AUTHORS_PER_RUN = 10;
 
 /**
  * maxPosts is per search query, so the scan's post budget is split across the queries (at most 4 public queries,
- * one "hiring" query for connections, at most 50 connections per run).
+ * one "hiring" query for connections; the actor takes at most 10 authors per run, so the orchestrator splits connections into runs of 10).
  */
 export function linkedinPostsInput(settings: SearchSettings, authorUrls: string[] = [], maxTotal = POSTS_PER_SCAN) {
   const custom = (settings.linkedinPostQueries ?? []).map((q) => q.trim()).filter(Boolean);
@@ -234,7 +236,7 @@ export function linkedinPostsInput(settings: SearchSettings, authorUrls: string[
     postedLimit: "24h",
     sortBy: "date",
     maxPosts: Math.max(5, Math.floor(maxTotal / queries.length)),
-    ...(authorUrls.length ? { authorUrls: authorUrls.slice(0, 50) } : {}),
+    ...(authorUrls.length ? { authorUrls: authorUrls.slice(0, POST_AUTHORS_PER_RUN) } : {}),
   };
 }
 
