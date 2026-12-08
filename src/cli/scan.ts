@@ -194,6 +194,7 @@ async function main() {
       // Per rule: newest scan where that rule's search succeeded (recent is newest first).
       const lastRuleRunAt: Record<string, string> = {};
       for (const r of recent ?? []) for (const l of (r.source_logs ?? []) as { source: string; ok: boolean; target: string; ruleId?: string }[]) {
+        if (process.env.SCAN_FULL_LOOKBACK === "true") break;
         if (!l.ruleId || !l.ok || l.target.startsWith("skipped")) continue;
         lastRuleRunAt[`${l.source}:${l.ruleId}`] ??= r.started_at;
       }
