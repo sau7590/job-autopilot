@@ -11,7 +11,10 @@ export function normalizeKey(job: Pick<Job, "company" | "title" | "location">): 
 export function dedupe(jobs: Job[]): Job[] {
   const rank: Record<string, number> = { greenhouse: 0, lever: 0, ashby: 0, workday: 0, smartrecruiters: 0, career_pages: 1, linkedin_jobs: 2, indeed: 3, linkedin_posts: 4 };
   const best = new Map<string, Job>();
-  for (const job of jobs) {
+  // The same posting can arrive twice with different details (a waiting job and a fresh copy), so ids are unique first.
+  const byId = new Map<string, Job>();
+  for (const job of jobs) if (!byId.has(job.id)) byId.set(job.id, job);
+  for (const job of byId.values()) {
     const key = normalizeKey(job);
     const prev = best.get(key);
     if (!prev || (rank[job.source] ?? 9) < (rank[prev.source] ?? 9)) best.set(key, job);

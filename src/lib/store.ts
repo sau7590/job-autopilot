@@ -140,15 +140,19 @@ export async function saveScan(db: SupabaseClient, userId: string, r: ScanResult
     status_at: new Date().toISOString(),
   }));
   // Only jobs not stored before (or stored as filtered / awaiting score) reach here, so overwriting is safe.
-  for (let i = 0; i < rows.length; i += 200) {
-    const { error } = await db.from("jobs").upsert(rows.slice(i, i + 200), { onConflict: "user_id,id" });
+  const scoredRows = [...new Map(rows.map((x) => [x.id, x])).values()];
+  for (let i = 0; i < scoredRows.length; i += 200) {
+    const { error } = await db.from("jobs").upsert(scoredRows.slice(i, i + 200), { onConflict: "user_id,id" });
     if (error) throw error;
   }
   const now = new Date().toISOString();
   const pending = r.pending.map((j) => ({ ...jobRow(userId, j), status: "pending", status_at: now, filter_reason: null }));
   const filtered = r.filtered.map(({ job, reason }) => ({ ...jobRow(userId, job), description: null, status: "filtered", status_at: now, filter_reason: reason }));
   try {
-    for (const batch of [pending, filtered] as Record<string, unknown>[][]) {
+    // One write per id: a job can't be both waiting and filtered, and Postgres rejects a batch that names a row twice.
+    const pendingIds = new Set(pending.map((x) => x.id));
+    const uniq = (rows: Record<string, unknown>[]) => [...new Map(rows.map((x) => [x.id as string, x])).values()];
+    for (const batch of [uniq(pending), uniq(filtered.filter((x) => !pendingIds.has(x.id)))] as Record<string, unknown>[][]) {
       for (let i = 0; i < batch.length; i += 500) {
         const { error } = await db.from("jobs").upsert(batch.slice(i, i + 500), { onConflict: "user_id,id" });
         if (error) throw error;

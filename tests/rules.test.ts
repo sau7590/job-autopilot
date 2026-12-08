@@ -75,3 +75,11 @@ describe("remote searches", () => {
     expect(remoteFromRule(j, "dfw").remote).toBe(false);
   });
 });
+
+import { dedupe as dedupeIds } from "@/agents/filter";
+describe("dedupe", () => {
+  it("keeps one copy of an id even when its details changed", () => {
+    const a = { id: "linkedin_jobs:9", source: "linkedin_jobs" as const, sourceId: "9", title: "AI Manager", company: "Acme", location: "NYC", remote: false, url: "u", description: "" };
+    expect(dedupeIds([a, { ...a, location: "NYC (Remote)", remote: true }])).toHaveLength(1);
+  });
+});
