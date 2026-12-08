@@ -10,6 +10,7 @@ on:
       trigger: { description: "manual = started from the portal's Run scan now", type: string, default: "" }
       user_id: { description: "Scan only this user (manual scans)", type: string, default: "" }
       sources: { description: "Comma list of linkedin, indeed, ats, posts (manual scans; empty = all)", type: string, default: "" }
+      full_lookback: { description: "Rules search their whole posted-within window, ignoring when they last ran", type: boolean, default: false }
 concurrency: { group: "scan-${{ inputs.trigger || 'auto' }}", cancel-in-progress: false }
 jobs:
   scan:
@@ -33,3 +34,4 @@ jobs:
           SCAN_TRIGGER: ${{ inputs.trigger }}
           SCAN_USER: ${{ inputs.user_id }}
           SCAN_SOURCES: ${{ inputs.sources }}
+          SCAN_FULL_LOOKBACK: ${{ inputs.full_lookback }}
