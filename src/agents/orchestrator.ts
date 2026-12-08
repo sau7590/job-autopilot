@@ -69,6 +69,8 @@ export interface ScanDeps {
   backlog?: Job[];
   /** When LinkedIn job search last ran OK; it is skipped until linkedinJobsEveryHours have passed. */
   lastLinkedinJobsAt?: string | null;
+  /** When each discovery rule last ran OK on each source, keyed "linkedin_jobs:rule:r1". A rule that never ran looks back its full window. */
+  lastRuleRunAt?: Record<string, string>;
   /** When the Indeed search last ran OK; same rule as LinkedIn. */
   lastIndeedAt?: string | null;
   /** Manual or forced scan: run LinkedIn and Indeed now even if they ran within linkedinJobsEveryHours. */
@@ -203,7 +205,11 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       await pool(mine, 4, async (r) => {
         if (overBudget()) { skipBudget(source); pr.add(source, 1); return; }
         // Ask only for what is new since the last run (plus 4 hours of overlap), never more than the rule's own window.
-        const hours = Math.max(1, Math.min(r.postedWithinDays * 24, since + 4));
+        // Each rule keeps its own clock, so a new or edited rule first looks back its whole window (up to your posted-within cutoff).
+        const ruleLast = deps.lastRuleRunAt?.[`${source}:rule:${r.id}`];
+        const ruleSince = ruleLast ? (now - new Date(ruleLast).getTime()) / 36e5 : Infinity;
+        const windowDays = Math.min(r.postedWithinDays, s.maxPostingAgeDays || 14);
+        const hours = Math.max(1, Math.min(windowDays * 24, ruleSince + 4));
         const [res, ms, error] = await timed(() => run(r, hours));
         logs.push({ source, target: ruleLabel(r), ok: !error, count: res?.length ?? 0, error, ms, ruleId: `rule:${r.id}` });
         if (res) jobs.push(...res);
