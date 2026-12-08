@@ -210,7 +210,7 @@ async function main() {
       const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
       const result = await runScan({
         settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, knownIds: u.knownIds, backlog: u.backlog, apifySpentThisMonthUsd, scorer,
-        lastLinkedinJobsAt, lastIndeedAt, lastRuleRunAt, forceSearch: force,
+        lastLinkedinJobsAt, lastIndeedAt, lastRuleRunAt, forceSearch: force, pickedGroups: manual ? groups : [],
         careerCache: u.careerCache, careerExtractor: claudeExtractor(makeClaude()), maxCareerPagesByClaude: Number(process.env.CAREER_PAGES_BY_CLAUDE ?? 15),
         apifyToken: process.env.APIFY_TOKEN, progress, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
       });

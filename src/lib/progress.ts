@@ -102,7 +102,7 @@ export class ProgressTracker implements ProgressReporter {
   async finish(error?: string) {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     for (const s of this.state.steps) {
-      if (s.status === "waiting") { s.status = "skipped"; s.note ??= "not part of this scan"; }
+      if (s.status === "waiting") { s.status = "skipped"; s.note ??= "did not run in this scan"; }
       if (s.status === "running") { s.status = error ? "failed" : "done"; s.finishedAt = this.now().toISOString(); }
     }
     this.state.finishedAt = this.now().toISOString();
