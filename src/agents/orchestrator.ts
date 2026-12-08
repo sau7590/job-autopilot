@@ -133,7 +133,7 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
 
   const atsCompanies = deps.watchlist.filter((c) => c.ats !== "other" && s.sources[c.ats] !== false);
   if (atsCompanies.length) pr.set("boards", { status: "running", done: 0, total: atsCompanies.length, jobs: 0 });
-  else pr.set("boards", { status: "skipped", note: "not part of this scan" });
+  else pr.set("boards", { status: "skipped", note: "not picked for this scan, or turned off in Settings" });
   await pool(atsCompanies, deps.concurrency ?? 8, async (c) => {
     const fn = atsFns[c.ats as keyof typeof atsFns];
     const [res, ms, error] = await timed(() => fn(c, fetcher));
@@ -162,7 +162,7 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       pr.add("career_pages", 1, r?.jobs.length ?? 0);
     });
     pr.set("career_pages", { status: "done" });
-  } else pr.set("career_pages", { status: "skipped", note: "not part of this scan" });
+  } else pr.set("career_pages", { status: "skipped", note: "not picked for this scan, or turned off in Settings" });
 
   let apifyCost = 0;
   const budget = s.apifyMonthlyBudgetUsd ?? 10;
@@ -191,7 +191,7 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
     const ruleLabel = (r: (typeof rules)[number]) => `Rule #${r.n}: ${r.keywords} · ${placeLabel(r.place)}${r.easyApplyOnly ? " · Easy Apply only" : ""}`;
     const searchSource = async (source: "linkedin_jobs" | "indeed", lastAt: string | null | undefined, run: (r: (typeof rules)[number], hours: number) => Promise<Job[]>) => {
       const mine = rules.filter((r) => (source === "indeed" ? r.sources.indeed : r.sources.linkedin));
-      if (!s.sources[source] || !mine.length) { pr.set(source, { status: "skipped", note: !s.sources[source] ? "not part of this scan" : "no rules use it" }); return; }
+      if (!s.sources[source] || !mine.length) { pr.set(source, { status: "skipped", note: !s.sources[source] ? "not picked for this scan, or turned off in Settings" : "no rules use it" }); return; }
       const since = lastAt ? (now - new Date(lastAt).getTime()) / 36e5 : Infinity;
       if (since < every - 0.5 && !deps.forceSearch) {
         logs.push({ source, target: `skipped: last ran ${since.toFixed(1)}h ago, runs every ${every}h`, ok: true, count: 0, ms: 0 });
@@ -242,7 +242,7 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
         pr.add("linkedin_posts", 1, mapped.length);
       }
       pr.set("linkedin_posts", { status: "done" });
-    } else pr.set("linkedin_posts", { status: "skipped", note: "not part of this scan" });
+    } else pr.set("linkedin_posts", { status: "skipped", note: "not picked for this scan, or turned off in Settings" });
   }
   return { jobs, logs, apifyCostUsd: Math.round(apifyCost * 10000) / 10000, careerPages };
 }

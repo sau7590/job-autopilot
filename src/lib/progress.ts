@@ -26,6 +26,10 @@ export interface ScanProgress {
   updatedAt: string;
   finishedAt?: string;
   error?: string;
+  /** Which source groups this scan ran (empty = all). */
+  sources?: string[];
+  /** Filled in when the scan is saved. */
+  summary?: { fetched: number; newJobs: number; passed: number; scored: number; strong: number; waiting: number };
   steps: ProgressStep[];
 }
 
@@ -54,10 +58,10 @@ export class ProgressTracker implements ProgressReporter {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private saving: Promise<void> = Promise.resolve();
 
-  constructor(trigger: string, private save: (p: ScanProgress) => Promise<void>, private everyMs = 3000, now = () => new Date()) {
+  constructor(trigger: string, private save: (p: ScanProgress) => Promise<void>, private everyMs = 3000, now = () => new Date(), sources: string[] = []) {
     this.now = now;
     const t = now().toISOString();
-    this.state = { trigger, startedAt: t, updatedAt: t, steps: STEP_LABELS.map(([key, label]) => ({ key, label, status: "waiting" })) };
+    this.state = { trigger, startedAt: t, updatedAt: t, sources, steps: STEP_LABELS.map(([key, label]) => ({ key, label, status: "waiting" })) };
     this.flush();
   }
   private now: () => Date;
@@ -91,6 +95,8 @@ export class ProgressTracker implements ProgressReporter {
     this.saving = this.saving.then(() => this.save(snapshot)).catch((e) => console.warn(`Scan progress not saved: ${e?.message ?? e}`));
     return this.saving;
   }
+
+  summarize(summary: NonNullable<ScanProgress["summary"]>) { this.state.summary = summary; this.schedule(); }
 
   /** Marks the scan finished; any step that never started is shown as skipped. */
   async finish(error?: string) {
