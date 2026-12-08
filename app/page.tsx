@@ -5,6 +5,7 @@ import { useData } from "@/ui/hooks";
 import { Stat, ago } from "@/ui/Shell";
 import { DEFAULT_SETTINGS } from "@/config/defaults";
 import { RunScan } from "@/ui/RunScan";
+import { ScanProgress } from "@/ui/ScanProgress";
 import { JobFeed } from "@/ui/JobFeed";
 import { ruleLabel, sourceLabel } from "@/lib/labels";
 import type { SearchSettings } from "@/lib/types";
@@ -71,6 +72,7 @@ export default function CommandCenter() {
         {last?.scored ?? 0} new ones scored. <a href="/sources">Scan details</a>
       </p>
       <RunScan compact />
+      <ScanProgress />
 
       <div className="grid" style={{ marginTop: 12 }}>
         <Stat label="New in the last 24 hours" value={k.d1.length} hint={k.split(k.d1)} />

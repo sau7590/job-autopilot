@@ -17,6 +17,7 @@ import { makeClaude } from "@/lib/claude";
 import { limitSources } from "@/lib/sourceGroups";
 import { runTest } from "@/cli/testRun";
 import { fetchApifyUsage } from "@/agents/apifyAccount";
+import { ProgressTracker } from "@/lib/progress";
 
 function report(userId: string, r: Awaited<ReturnType<typeof runScan>>) {
   console.log(`\n=== user ${userId} ===`);
@@ -179,42 +180,58 @@ async function main() {
       console.log(`::warning::skip ${u.userId}: no resume saved yet (upload one in Settings)`);
       continue;
     }
-    const { data: recent } = await db.from("scan_runs").select("started_at, source_logs").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(30);
-    const lastRan = (source: string) => (recent ?? []).find((r) => (r.source_logs ?? []).some((l: { source: string; ok: boolean; target: string }) =>
-      l.source === source && l.ok && !l.target.startsWith("skipped")))?.started_at ?? null;
-    // A manual scan that includes LinkedIn or Indeed runs them now; their look-back still starts at the last run, so nothing is paid for twice.
-    const lastLinkedinJobsAt = lastRan("linkedin_jobs"), lastIndeedAt = lastRan("indeed");
-    const settings = limitSources(u.settings, manual ? groups : []);
-    await expandWatchlist(db, u).catch((e) => console.warn(`Network watchlist step failed: ${e.message}`));
-    await discoverBoards(db, u).catch((e) => console.warn(`Board discovery failed: ${e.message}`));
-    await cleanQueue(db, u.userId, u.settings).catch((e) => console.warn(`Queue cleanup failed: ${e.message}`));
-    const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
-    const { data: monthRuns } = await db.from("scan_runs").select("apify_cost_usd").eq("user_id", u.userId).gte("started_at", monthStart.toISOString());
-    const apifySpentThisMonthUsd = (monthRuns ?? []).reduce((a, r) => a + Number(r.apify_cost_usd ?? 0), 0);
-    const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
-    const result = await runScan({
-      settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, knownIds: u.knownIds, backlog: u.backlog, apifySpentThisMonthUsd, scorer,
-      lastLinkedinJobsAt, lastIndeedAt, forceSearch: force,
-      careerCache: u.careerCache, careerExtractor: claudeExtractor(makeClaude()), maxCareerPagesByClaude: Number(process.env.CAREER_PAGES_BY_CLAUDE ?? 15),
-      apifyToken: process.env.APIFY_TOKEN, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
+    // Live progress for the portal (one row per user in scan_live, overwritten by each scan).
+    const progress = new ProgressTracker(manual ? "manual" : "scheduled", async (p) => {
+      const { error } = await db.from("scan_live").upsert({ user_id: u.userId, progress: p, updated_at: p.updatedAt });
+      if (error) throw new Error(error.message);
     });
-    await saveScan(db, u.userId, result, u.settings.scoreThreshold, {
-      trigger: manual ? "manual" : "scheduled",
-      sources: Object.entries(settings.sources).filter(([, on]) => on).map(([k]) => k),
-      llmTokens: { ...scorer.usage, model: process.env.SCORER_MODEL || "claude-opus-5-5" },
-    });
-    // Apify's own count of this month's usage and the plan limit, for the Costs tab.
-    if (process.env.APIFY_TOKEN) {
-      const usage = await fetchApifyUsage(process.env.APIFY_TOKEN).catch(() => null);
-      if (usage) await db.from("scan_runs").update({ apify_usage: usage }).eq("user_id", u.userId).eq("started_at", result.startedAt);
+    try {
+      const { data: recent } = await db.from("scan_runs").select("started_at, source_logs").eq("user_id", u.userId).order("started_at", { ascending: false }).limit(30);
+      const lastRan = (source: string) => (recent ?? []).find((r) => (r.source_logs ?? []).some((l: { source: string; ok: boolean; target: string }) =>
+        l.source === source && l.ok && !l.target.startsWith("skipped")))?.started_at ?? null;
+      // A manual scan that includes LinkedIn or Indeed runs them now; their look-back still starts at the last run, so nothing is paid for twice.
+      const lastLinkedinJobsAt = lastRan("linkedin_jobs"), lastIndeedAt = lastRan("indeed");
+      const settings = limitSources(u.settings, manual ? groups : []);
+      progress.set("prepare", { status: "running" });
+      await expandWatchlist(db, u).catch((e) => console.warn(`Network watchlist step failed: ${e.message}`));
+      await discoverBoards(db, u).catch((e) => console.warn(`Board discovery failed: ${e.message}`));
+      await cleanQueue(db, u.userId, u.settings).catch((e) => console.warn(`Queue cleanup failed: ${e.message}`));
+      const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
+      const { data: monthRuns } = await db.from("scan_runs").select("apify_cost_usd").eq("user_id", u.userId).gte("started_at", monthStart.toISOString());
+      const apifySpentThisMonthUsd = (monthRuns ?? []).reduce((a, r) => a + Number(r.apify_cost_usd ?? 0), 0);
+      progress.set("prepare", { status: "done" });
+      const scorer = new Scorer({ resumes: u.resumes, tracks: u.settings.tracks, preferences: u.preferences, feedbackExamples: u.feedback });
+      const result = await runScan({
+        settings, watchlist: u.watchlist, connections: u.connections, seenIds: u.seenIds, knownIds: u.knownIds, backlog: u.backlog, apifySpentThisMonthUsd, scorer,
+        lastLinkedinJobsAt, lastIndeedAt, forceSearch: force,
+        careerCache: u.careerCache, careerExtractor: claudeExtractor(makeClaude()), maxCareerPagesByClaude: Number(process.env.CAREER_PAGES_BY_CLAUDE ?? 15),
+        apifyToken: process.env.APIFY_TOKEN, progress, maxScoresPerScan: u.settings.maxScoresPerScan || Number(process.env.MAX_SCORES_PER_SCAN ?? 150),
+      });
+      progress.set("saving", { status: "running", note: `${result.scored.length} scored, ${result.pending.length} waiting, ${result.filtered.length} filtered out` });
+      await saveScan(db, u.userId, result, u.settings.scoreThreshold, {
+        trigger: manual ? "manual" : "scheduled",
+        sources: Object.entries(settings.sources).filter(([, on]) => on).map(([k]) => k),
+        llmTokens: { ...scorer.usage, model: process.env.SCORER_MODEL || "claude-opus-5-5" },
+      });
+      // Apify's own count of this month's usage and the plan limit, for the Costs tab.
+      if (process.env.APIFY_TOKEN) {
+        const usage = await fetchApifyUsage(process.env.APIFY_TOKEN).catch(() => null);
+        if (usage) await db.from("scan_runs").update({ apify_usage: usage }).eq("user_id", u.userId).eq("started_at", result.startedAt);
+      }
+      await recordWatchlistHealth(db, u.userId, result.logs).catch((e) => console.warn(`Watchlist health not saved: ${e.message}`));
+      await saveCareerPages(db, u.userId, result.careerPages).catch((e) => console.warn(`Careers pages not remembered: ${e.message}`));
+      const refs = await refreshReferrals(db, u.userId, u.connections, contactsAt).catch((e) => { console.warn(`Referrals not refreshed: ${e.message}`); return 0; });
+      if (refs) console.log(`referral contacts updated on ${refs} jobs`);
+      progress.set("saving", { status: "done" });
+      await progress.finish();
+      report(u.userId, result);
+      await printTopJobs(db, u.userId).catch((e) => console.warn(`Top jobs not printed: ${e.message}`));
+      if (result.scoreAttempts > 0 && result.scored.length === 0) failures.push(`user ${u.userId}: all ${result.scoreAttempts} Claude scoring calls failed`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await progress.finish(msg);
+      throw e;
     }
-    await recordWatchlistHealth(db, u.userId, result.logs).catch((e) => console.warn(`Watchlist health not saved: ${e.message}`));
-    await saveCareerPages(db, u.userId, result.careerPages).catch((e) => console.warn(`Careers pages not remembered: ${e.message}`));
-    const refs = await refreshReferrals(db, u.userId, u.connections, contactsAt).catch((e) => { console.warn(`Referrals not refreshed: ${e.message}`); return 0; });
-    if (refs) console.log(`referral contacts updated on ${refs} jobs`);
-    report(u.userId, result);
-    await printTopJobs(db, u.userId).catch((e) => console.warn(`Top jobs not printed: ${e.message}`));
-    if (result.scoreAttempts > 0 && result.scored.length === 0) failures.push(`user ${u.userId}: all ${result.scoreAttempts} Claude scoring calls failed`);
   }
   if (!users.length) console.log("::warning::No user profiles found. Sign in to the portal and open Settings once.");
   if (failures.length) throw new Error(failures.join("; "));

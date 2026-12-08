@@ -1,4 +1,5 @@
 import type { Job, ScoreResult, SearchSettings, SourceName, WatchCompany } from "@/lib/types";
+import { noProgress, type ProgressReporter } from "@/lib/progress";
 import type { Fetcher } from "@/lib/http";
 import { fetchGreenhouse } from "./sources/greenhouse";
 import { fetchLever } from "./sources/lever";
@@ -51,6 +52,8 @@ export interface ScanResult {
 }
 
 export interface ScanDeps {
+  /** Live progress for the portal's scan progress bars. */
+  progress?: ProgressReporter;
   settings: SearchSettings;
   watchlist: WatchCompany[];
   connections: Connection[];
@@ -119,6 +122,7 @@ const ATS_SOURCES = new Set<string>(["greenhouse", "lever", "ashby", "workday", 
 
 export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: SourceRunLog[]; apifyCostUsd: number; careerPages: ScanResult["careerPages"] }> {
   const { settings: s, fetcher } = deps;
+  const pr = deps.progress ?? noProgress;
   const logs: SourceRunLog[] = [];
   const jobs: Job[] = [];
   const atsFns = {
@@ -128,17 +132,22 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
   } as const;
 
   const atsCompanies = deps.watchlist.filter((c) => c.ats !== "other" && s.sources[c.ats] !== false);
+  if (atsCompanies.length) pr.set("boards", { status: "running", done: 0, total: atsCompanies.length, jobs: 0 });
+  else pr.set("boards", { status: "skipped", note: "not part of this scan" });
   await pool(atsCompanies, deps.concurrency ?? 8, async (c) => {
     const fn = atsFns[c.ats as keyof typeof atsFns];
     const [res, ms, error] = await timed(() => fn(c, fetcher));
     logs.push({ source: c.ats as SourceName, target: c.slug, ok: !error, count: res?.length ?? 0, error, ms });
     if (res) jobs.push(...res.map((j) => ({ ...j, ruleId: j.ruleId ?? "watchlist" })));
+    pr.add("boards", 1, res?.length ?? 0);
   });
+  if (atsCompanies.length) pr.set("boards", { status: "done" });
 
   // Website-only companies: read their own careers pages, free unless Claude has to read a changed page.
   const careerPages: ScanResult["careerPages"] = [];
   const websites = deps.watchlist.filter((c) => c.ats === "other");
   if (s.sources.career_pages && websites.length) {
+    pr.set("career_pages", { status: "running", done: 0, total: websites.length, jobs: 0 });
     let claudeLeft = deps.maxCareerPagesByClaude ?? 25;
     await pool(websites, 6, async (c) => {
       const cache = deps.careerCache?.get(c.slug) ?? {};
@@ -150,11 +159,17 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
         jobs.push(...r.jobs);
         careerPages.push({ slug: c.slug, careersUrl: r.careersUrl, pageHash: r.pageHash, pageJobs: r.method === "claude" || r.method === "cached" ? r.jobs : null });
       }
+      pr.add("career_pages", 1, r?.jobs.length ?? 0);
     });
-  }
+    pr.set("career_pages", { status: "done" });
+  } else pr.set("career_pages", { status: "skipped", note: "not part of this scan" });
 
   let apifyCost = 0;
   const budget = s.apifyMonthlyBudgetUsd ?? 10;
+  if (!deps.apifyToken || budget <= 0) {
+    const note = !deps.apifyToken ? "no Apify token set" : "Apify budget is $0 in Settings";
+    for (const k of ["linkedin_jobs", "indeed", "linkedin_posts"] as const) pr.set(k, { status: "skipped", note });
+  }
   if (deps.apifyToken && budget > 0) {
     const token = deps.apifyToken;
     const spentBefore = deps.apifySpentThisMonthUsd ?? 0;
@@ -176,20 +191,26 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
     const ruleLabel = (r: (typeof rules)[number]) => `Rule #${r.n}: ${r.keywords} · ${placeLabel(r.place)}${r.easyApplyOnly ? " · Easy Apply only" : ""}`;
     const searchSource = async (source: "linkedin_jobs" | "indeed", lastAt: string | null | undefined, run: (r: (typeof rules)[number], hours: number) => Promise<Job[]>) => {
       const mine = rules.filter((r) => (source === "indeed" ? r.sources.indeed : r.sources.linkedin));
-      if (!s.sources[source] || !mine.length) return;
+      if (!s.sources[source] || !mine.length) { pr.set(source, { status: "skipped", note: !s.sources[source] ? "not part of this scan" : "no rules use it" }); return; }
       const since = lastAt ? (now - new Date(lastAt).getTime()) / 36e5 : Infinity;
       if (since < every - 0.5 && !deps.forceSearch) {
         logs.push({ source, target: `skipped: last ran ${since.toFixed(1)}h ago, runs every ${every}h`, ok: true, count: 0, ms: 0 });
+        pr.set(source, { status: "skipped", note: `last ran ${since.toFixed(1)}h ago, runs every ${every}h` });
         return;
       }
+      pr.set(source, { status: "running", done: 0, total: mine.length, jobs: 0 });
+      let failed = 0;
       await pool(mine, 4, async (r) => {
-        if (overBudget()) { skipBudget(source); return; }
+        if (overBudget()) { skipBudget(source); pr.add(source, 1); return; }
         // Ask only for what is new since the last run (plus 4 hours of overlap), never more than the rule's own window.
         const hours = Math.max(1, Math.min(r.postedWithinDays * 24, since + 4));
         const [res, ms, error] = await timed(() => run(r, hours));
         logs.push({ source, target: ruleLabel(r), ok: !error, count: res?.length ?? 0, error, ms, ruleId: `rule:${r.id}` });
         if (res) jobs.push(...res);
+        if (error) failed++;
+        pr.add(source, 1, res?.length ?? 0);
       });
+      pr.set(source, failed === mine.length ? { status: "failed", note: "every search failed" } : { status: "done", ...(failed ? { note: `${failed} of ${mine.length} searches failed` } : {}) });
     };
     await searchSource("linkedin_jobs", deps.lastLinkedinJobsAt, async (r, hours) =>
       (await runActor(APIFY_ACTORS.linkedinJobs, { urls: [linkedinRuleUrl(r, hours)], scrapeCompany: false, limitPerSource: r.maxResults }, token, fetcher, 600))
@@ -210,15 +231,18 @@ export async function collect(deps: ScanDeps): Promise<{ jobs: Job[]; logs: Sour
       }
       const connectionRuns = runs.length;
       runs.push(["public hiring posts matching your searches, last 24h", []]);
+      pr.set("linkedin_posts", { status: "running", done: 0, total: runs.length, jobs: 0 });
       for (const [target, who] of runs) {
-        if (overBudget()) { skipBudget("linkedin_posts"); break; }
+        if (overBudget()) { skipBudget("linkedin_posts"); pr.set("linkedin_posts", { note: "stopped: Apify budget reached" }); break; }
         const [items, ms, error] = await timed(() => runActor(APIFY_ACTORS.linkedinPosts, linkedinPostsInput(s, who, !authors.length ? postBudget : who.length ? Math.max(5, Math.floor(postBudget / 2 / connectionRuns)) : Math.ceil(postBudget / 2)), token, fetcher));
         const ruleId = who.length ? "posts:connections" : "posts:public";
         const mapped = (items ?? []).map((it) => mapLinkedinPost(it)).filter((j): j is Job => !!j).map((j) => ({ ...j, ruleId }));
         logs.push({ source: "linkedin_posts", target, ok: !error, count: mapped.length, error, ms });
         jobs.push(...mapped);
+        pr.add("linkedin_posts", 1, mapped.length);
       }
-    }
+      pr.set("linkedin_posts", { status: "done" });
+    } else pr.set("linkedin_posts", { status: "skipped", note: "not part of this scan" });
   }
   return { jobs, logs, apifyCostUsd: Math.round(apifyCost * 10000) / 10000, careerPages };
 }
@@ -259,12 +283,16 @@ export async function runScan(deps: ScanDeps): Promise<ScanResult> {
   const rank = new Map(kept.map((j) => [j.id, priority(j, deps.settings, now)]));
   const queue = [...kept].sort((a, b) => rank.get(b.id)! - rank.get(a.id)! || (b.postedAt ?? "").localeCompare(a.postedAt ?? "")).slice(0, deps.maxScoresPerScan ?? 150);
   const errors: string[] = [];
+  const pr = deps.progress ?? noProgress;
+  pr.set("scoring", { status: "running", done: 0, total: queue.length, jobs: 0, note: `${kept.length} new jobs passed your filters` });
   const scoredRaw = await pool(queue, deps.concurrency ?? 8, async (job) => {
     const [r, , error] = await timed(() => deps.scorer.score(job));
     if (error) errors.push(error);
     else if (!r) errors.push("Claude declined or returned no parseable score");
+    pr.add("scoring", 1, r ? 1 : 0);
     return r ? { r, job } : null;
   });
+  pr.set("scoring", { status: "done", ...(kept.length > queue.length ? { note: `${kept.length - queue.length} more wait for the next scan` } : {}) });
   const scoredIds = new Set(scoredRaw.filter((x) => x).map((x) => x!.job.id));
   const pending = kept.filter((j) => !scoredIds.has(j.id));
 
