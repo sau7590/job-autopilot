@@ -106,15 +106,35 @@ export function JobFeed({ rules = [] }: { rules?: DiscoveryRule[] }) {
     return c;
   }, [all]);
 
-  const rows = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const cutoff = days ? Date.now() - days * 864e5 : 0;
-    const list = all.filter((j) =>
-      statusSet.has(j.status) && (!refOnly || !!j.referral_names?.length) && (!rule || (j.rule_id ?? "") === rule) &&
+  // Every filter in one place, so each chip can show how many jobs it would leave (and an empty list can say which chip to drop).
+  const filters = { refOnly, rule, q, minScore, track, source, remoteOnly, easyOnly, days };
+  type Filters = typeof filters;
+  const matches = (j: J, f: Filters) => {
+    const needle = f.q.trim().toLowerCase();
+    return statusSet.has(j.status) && (!f.refOnly || !!j.referral_names?.length) && (!f.rule || (j.rule_id ?? "") === f.rule) &&
       (!needle || `${j.title} ${j.company} ${j.location ?? ""} ${j.summary ?? ""} ${(j.matched_skills ?? []).join(" ")}`.toLowerCase().includes(needle)) &&
-      (!minScore || (j.score ?? 0) >= minScore) &&
-      (!track || j.track === track) && (!source || j.source === source) && (!remoteOnly || j.remote) && (!easyOnly || ["confirmed", "likely"].includes(easyApplyStatus(j))) &&
-      (!cutoff || new Date(j.posted_at ?? j.first_seen_at).getTime() >= cutoff));
+      (!f.minScore || (j.score ?? 0) >= f.minScore) &&
+      (!f.track || j.track === f.track || (f.track === "fde" && j.track === "genai_architect")) && (!f.source || j.source === f.source) &&
+      (!f.remoteOnly || j.remote) && (!f.easyOnly || ["confirmed", "likely"].includes(easyApplyStatus(j))) &&
+      (!f.days || new Date(j.posted_at ?? j.first_seen_at).getTime() >= Date.now() - f.days * 864e5);
+  };
+  const countWith = (patch: Partial<Filters>) => all.filter((j) => matches(j, { ...filters, ...patch })).length;
+  const clearShow = () => { setRefOnly(false); setRule(""); setQ(""); setMinScore(0); setTrack(""); setSource(""); setRemoteOnly(false); setEasyOnly(false); setDays(0); };
+  // Active "Show" filters, each with what dropping it alone would give.
+  const active: [string, Partial<Filters>][] = [
+    ...(track ? [[track === "fde" ? "FDE" : "AI Manager", { track: "" }]] as [string, Partial<Filters>][] : []),
+    ...(refOnly ? [["Referral available", { refOnly: false }]] as [string, Partial<Filters>][] : []),
+    ...(remoteOnly ? [["Remote", { remoteOnly: false }]] as [string, Partial<Filters>][] : []),
+    ...(easyOnly ? [["Easy Apply", { easyOnly: false }]] as [string, Partial<Filters>][] : []),
+    ...(days ? [[days === 1 ? "Posted 24h" : `${days} days`, { days: 0 }]] as [string, Partial<Filters>][] : []),
+    ...(minScore ? [[`Score ${minScore}+`, { minScore: 0 }]] as [string, Partial<Filters>][] : []),
+    ...(source ? [["source", { source: "" }]] as [string, Partial<Filters>][] : []),
+    ...(rule ? [["rule", { rule: "" }]] as [string, Partial<Filters>][] : []),
+    ...(q.trim() ? [["search", { q: "" }]] as [string, Partial<Filters>][] : []),
+  ];
+
+  const rows = useMemo(() => {
+    const list = all.filter((j) => matches(j, filters));
     const val = (j: J): string | number => {
       switch (sort.key) {
         case "score": return j.score ?? -1;
@@ -125,6 +145,7 @@ export function JobFeed({ rules = [] }: { rules?: DiscoveryRule[] }) {
       }
     };
     return [...list].sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all, statusSet, refOnly, rule, q, minScore, track, source, remoteOnly, easyOnly, days, sort]);
 
   const shown = rows.slice(0, limit);
@@ -215,17 +236,23 @@ export function JobFeed({ rules = [] }: { rules?: DiscoveryRule[] }) {
       </div>
       <div className="pills">
         <span className="label">Show</span>
-        <button className={`fpill${track === "fde" ? " on" : ""}`} onClick={() => setTrack(track === "fde" ? "" : "fde")}>FDE</button>
-        <button className={`fpill${track === "ai_manager" ? " on" : ""}`} onClick={() => setTrack(track === "ai_manager" ? "" : "ai_manager")}>AI Manager</button>
-        <button className={`fpill${refOnly ? " on" : ""}`} onClick={() => setRefOnly(!refOnly)}>Referral available</button>
-        <button className={`fpill${remoteOnly ? " on" : ""}`} onClick={() => setRemoteOnly(!remoteOnly)}>Remote</button>
-        <button className={`fpill${easyOnly ? " on" : ""}`} onClick={() => setEasyOnly(!easyOnly)}>Easy Apply</button>
-        {[[1, "Posted 24h"], [3, "3 days"], [7, "7 days"]].map(([d, l]) => (
-          <button key={d} className={`fpill${days === d ? " on" : ""}`} onClick={() => setDays(days === d ? 0 : (d as number))}>{l}</button>
-        ))}
-        {[[70, "70+"], [85, "85+"]].map(([n, l]) => (
-          <button key={n} className={`fpill${minScore === n ? " on" : ""}`} onClick={() => setMinScore(minScore === n ? 0 : (n as number))}>Score {l}</button>
-        ))}
+        {([
+          ["FDE", track === "fde", () => setTrack(track === "fde" ? "" : "fde"), { track: "fde" }],
+          ["AI Manager", track === "ai_manager", () => setTrack(track === "ai_manager" ? "" : "ai_manager"), { track: "ai_manager" }],
+          ["Referral available", refOnly, () => setRefOnly(!refOnly), { refOnly: true }],
+          ["Remote", remoteOnly, () => setRemoteOnly(!remoteOnly), { remoteOnly: true }],
+          ["Easy Apply", easyOnly, () => setEasyOnly(!easyOnly), { easyOnly: true }],
+          ...([[1, "Posted 24h"], [3, "3 days"], [7, "7 days"]] as const).map(([d, l]) => [l, days === d, () => setDays(days === d ? 0 : d), { days: d }] as const),
+          ...([[70, "Score 70+"], [85, "Score 85+"]] as const).map(([n, l]) => [l, minScore === n, () => setMinScore(minScore === n ? 0 : n), { minScore: n }] as const),
+        ] as [string, boolean, () => void, Partial<Filters>][]).map(([label, on, toggle, patch]) => {
+          const n = on ? rows.length : countWith(patch);
+          return (
+            <button key={label} className={`fpill${on ? " on" : ""}`} aria-pressed={on} onClick={toggle} title={`${n} jobs with this filter added to the others`}>
+              {label}<span className="count">{n}</span>
+            </button>
+          );
+        })}
+        {active.length > 0 && <button className="link-inline small" onClick={clearShow}>Clear filters</button>}
       </div>
       <div className="toolbar">
         <input placeholder="Search title, company, skill or place" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 2, minWidth: 200 }} />
@@ -262,7 +289,10 @@ export function JobFeed({ rules = [] }: { rules?: DiscoveryRule[] }) {
             </tr>
           </thead>
           <tbody>
-            {shown.length === 0 && <tr><td colSpan={10} className="muted">{all.length ? "No jobs match these filters." : "No jobs yet. They appear after the next scan."}</td></tr>}
+            {shown.length === 0 && <tr><td colSpan={10} className="muted">{!all.length ? "No jobs yet. They appear after the next scan." : (
+              <>No jobs match all of these filters together (they combine: each one narrows the list).
+                {active.length > 0 && <> {active.map(([label, patch]) => `Without ${label}: ${countWith(patch)}`).join(" · ")}. <button className="link-inline" onClick={clearShow}>Clear filters</button></>}
+              </>)}</td></tr>}
             {shown.map((j) => (
               <Fragment key={j.id}>
                 <tr id={`job-${j.id}`} className={`job-row${open === j.id ? " open" : ""}${["done", "skipped", "snoozed"].includes(j.status) ? " done-row" : ""}`} onClick={() => setOpen(open === j.id ? null : j.id)}>
